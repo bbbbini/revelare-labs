@@ -16,6 +16,13 @@ import {
   type OfficeRenderMode,
 } from "@/features/office/renderMode";
 import type { OnboardingStatus } from "@/features/onboarding";
+import { useEffect, useState } from "react";
+import {
+  LAB_THEME_OPTIONS,
+  readLabTheme,
+  storeLabTheme,
+  type LabTheme,
+} from "./labTheme";
 
 type Props = {
   title: string;
@@ -42,6 +49,11 @@ type Props = {
 };
 
 export function ResearchSettings(props: Props) {
+  const [labTheme, setLabTheme] = useState<LabTheme>("dark");
+  useEffect(() => {
+    // eslint-disable-next-line react-hooks/set-state-in-effect
+    setLabTheme(readLabTheme());
+  }, []);
   const onboardingAction =
     props.onboardingStatus === "dismissed"
       ? {
@@ -222,6 +234,24 @@ export function ResearchSettings(props: Props) {
             }
           >
             {OFFICE_RENDER_MODE_OPTIONS.map((option) => (
+              <option key={option.id} value={option.id}>
+                {option.label}
+              </option>
+            ))}
+          </select>
+        </label>
+        <label>
+          <span>표시 테마</span>
+          <select
+            className="ui-input"
+            value={labTheme}
+            onChange={(event) => {
+              const next = event.target.value as LabTheme;
+              setLabTheme(next);
+              storeLabTheme(next);
+            }}
+          >
+            {LAB_THEME_OPTIONS.map((option) => (
               <option key={option.id} value={option.id}>
                 {option.label}
               </option>

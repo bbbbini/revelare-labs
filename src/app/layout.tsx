@@ -2,6 +2,7 @@ import type { Metadata } from "next";
 import { Bebas_Neue, IBM_Plex_Mono, IBM_Plex_Sans } from "next/font/google";
 import "./globals.css";
 import "./workspace.css";
+import "./security-labs.css";
 
 export const metadata: Metadata = {
   title: "REVELARE Security Labs",

@@ -33,7 +33,12 @@ export type ResearchAutomationState = {
   nextRunAt: number | null;
   lastCompletedAt: number | null;
   lastErrorCode: string | null;
+  consecutiveFailures: number;
+  maxConsecutiveFailures: number;
 };
+
+/** Labs runtime policy: one active research run and at most four queued requests. */
+export const RESEARCH_QUEUE_POLICY = { concurrency: 1, maxWaiting: 4 } as const;
 
 const isRecord = (value: unknown): value is Record<string, unknown> =>
   Boolean(value && typeof value === "object" && !Array.isArray(value));
@@ -202,6 +207,8 @@ export function buildResearchAutomationState(value: unknown): ResearchAutomation
     nextRunAt: finiteNumber(value.nextRunAt),
     lastCompletedAt: finiteNumber(value.lastCompletedAt),
     lastErrorCode: error ? stringValue(error.code) || null : null,
+    consecutiveFailures: finiteNumber(value.consecutiveFailures) ?? 0,
+    maxConsecutiveFailures: finiteNumber(value.maxConsecutiveFailures) ?? 3,
   };
 }
 

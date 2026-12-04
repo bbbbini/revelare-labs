@@ -100,12 +100,16 @@ describe("ResearchWorkPanel", () => {
         nextRunAt: Date.now() + 60_000,
         lastCompletedAt: Date.now(),
         lastErrorCode: null,
+        consecutiveFailures: 0,
+        maxConsecutiveFailures: 3,
       },
       onSetAutomation,
       onRunAutomation,
     }));
     expect(screen.getByText("자동 연구 켜짐")).toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "지금 실행" }));
+    expect(onRunAutomation).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole("button", { name: "실행 확인" }));
     await waitFor(() => expect(onRunAutomation).toHaveBeenCalledOnce());
     fireEvent.click(screen.getByRole("button", { name: "일시정지" }));
     await waitFor(() => expect(onSetAutomation).toHaveBeenCalledWith(false));

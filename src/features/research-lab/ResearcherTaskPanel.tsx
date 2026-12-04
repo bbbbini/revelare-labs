@@ -113,6 +113,25 @@ export function ResearcherTaskPanel(props: ResearcherTaskPanelProps) {
           <X size={18} />
         </button>
       </header>
+      <dl className="research-task-brief" aria-label="현재 작업 요약">
+        <div>
+          <dt>작업명</dt>
+          <dd>{props.activeWork?.title ?? "대기 중"}</dd>
+        </div>
+        <div>
+          <dt>핵심 결론</dt>
+          <dd>
+            {props.activeWork?.summary ??
+              (props.activeWork ? "결론 작성 전" : "진행 중인 작업이 없습니다")}
+          </dd>
+        </div>
+        <div>
+          <dt>다음 작업</dt>
+          <dd>
+            {props.activeWork?.nextAction ?? "작업 요청 내용을 입력해 주세요"}
+          </dd>
+        </div>
+      </dl>
       <div
         className="research-task-transcript"
         ref={scroll}
@@ -187,6 +206,25 @@ export function ResearcherTaskPanel(props: ResearcherTaskPanelProps) {
           </p>
         ) : null}
       </div>
+      {items.length ? (
+        <ol className="research-task-activity" aria-label="최근 활동">
+          {items.slice(-5).map((item, index) => (
+            <li key={index}>
+              <span>
+                {item.kind === "user" ? "작업 요청 전송" : "연구원 응답 도착"}
+              </span>
+              {item.timestampMs ? (
+                <time>
+                  {new Date(item.timestampMs).toLocaleTimeString("ko-KR", {
+                    hour: "2-digit",
+                    minute: "2-digit",
+                  })}
+                </time>
+              ) : null}
+            </li>
+          ))}
+        </ol>
+      ) : null}
       {agent.queuedMessages?.length ? (
         <div className="research-task-queue" aria-label="대기 중인 요청">
           <strong>다음 요청 {agent.queuedMessages.length}건</strong>

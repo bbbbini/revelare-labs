@@ -1,29 +1,29 @@
 /* The research workspace uses one surface system across scene, forms and tools. */
 .research-workspace {
   --lab-chat-width: clamp(360px, 29vw, 420px);
-  --workspace-canvas: #f0efe9;
-  --workspace-chrome: #faf9f5;
-  --workspace-panel: #fffefa;
-  --workspace-panel-muted: #f2f1ea;
-  --workspace-accent: #e7eddf;
-  --workspace-accent-strong: #566d49;
-  --workspace-accent-hover: #4c6342;
-  --workspace-accent-text: #4c6342;
-  --workspace-border: #dfe3d9;
-  --workspace-border-strong: #bdc9b4;
-  --workspace-control-border: #7f8b75;
-  --workspace-text: #30382f;
-  --workspace-text-muted: #4f584c;
-  --workspace-text-subtle: #626a5e;
-  --workspace-status-warning: #9a7446;
-  --workspace-status-danger: #9b4d40;
-  --workspace-status-success: #4c7440;
-  --workspace-on-accent: #ffffff;
-  --workspace-code-surface: #eeeee7;
-  --workspace-shadow-soft: 0 10px 36px
-    color-mix(in srgb, var(--workspace-text) 8%, transparent);
-  --workspace-shadow-dialog: 0 24px 90px
-    color-mix(in srgb, var(--workspace-text) 18%, transparent);
+  color-scheme: dark;
+  --workspace-canvas: #09110f;
+  --workspace-chrome: #111b17;
+  --workspace-panel: #17231e;
+  --workspace-panel-muted: #121e19;
+  --workspace-accent: #1b2d25;
+  --workspace-accent-strong: #79a66f;
+  --workspace-accent-hover: #8db883;
+  --workspace-accent-text: #a8d49a;
+  --workspace-border: #2a3a33;
+  --workspace-border-strong: #3d5248;
+  --workspace-control-border: #6f8478;
+  --workspace-text: #f1f0e8;
+  --workspace-text-muted: #c4cbc1;
+  --workspace-text-subtle: #8e9b92;
+  --workspace-status-warning: #d8a85a;
+  --workspace-status-danger: #d96c5f;
+  --workspace-status-success: #8db883;
+  --workspace-on-accent: #09110f;
+  --workspace-code-surface: #0c1612;
+  --workspace-shadow-ink: #000;
+  --workspace-shadow-soft: 0 10px 36px color-mix(in srgb, var(--workspace-shadow-ink) 32%, transparent);
+  --workspace-shadow-dialog: 0 24px 90px color-mix(in srgb, var(--workspace-shadow-ink) 55%, transparent);
   --workspace-radius-sm: 8px;
   --workspace-radius-md: 12px;
   --workspace-radius-lg: 18px;

@@ -19,6 +19,9 @@ import { ResearcherTaskPanel } from "@/features/research-lab/ResearcherTaskPanel
 import { ResearchWorkPanel } from "@/features/research-lab/ResearchWorkPanel";
 import { ResearchSettings } from "@/features/research-lab/ResearchSettings";
 import { ResearchersPanel } from "@/features/research-lab/ResearchersPanel";
+import { ResearchInfrastructurePanel } from "@/features/research-lab/ResearchInfrastructurePanel";
+import { ResearchPerformancePanel } from "@/features/research-lab/ResearchPerformancePanel";
+import { RESEARCH_QUEUE_POLICY } from "@/features/research-lab/work";
 import { formatResearcherMutationStatus } from "@/features/research-lab/statusMessages";
 import { ResearchLab2D } from "@/features/research-lab/ResearchLab2D";
 import {
@@ -5332,6 +5335,19 @@ export function OfficeScreen({
           onCloseSection={() => setSidebarOpen(false)}
           title={officeTitle}
           connectionStatus={status}
+          queue={{
+            running:
+              status === "connected"
+                ? researchLabAgents.filter((agent) => agent.status === "working").length
+                : 0,
+            waiting: state.agents.reduce(
+              (count, agent) => count + (agent.queuedMessages?.length ?? 0),
+              0,
+            ),
+            maxWaiting: RESEARCH_QUEUE_POLICY.maxWaiting,
+            concurrency: RESEARCH_QUEUE_POLICY.concurrency,
+          }}
+          automation={researchAutomation}
           researcherCount={researchLabAgents.length}
           workingCount={
             status === "connected"
@@ -5380,6 +5396,14 @@ export function OfficeScreen({
                 connected={status === "connected"}
                 onSelect={handleOpenAgentChat}
               />
+            ),
+            infrastructure: (
+              <ResearchInfrastructurePanel
+                runtimeConnected={status === "connected"}
+              />
+            ),
+            performance: (
+              <ResearchPerformancePanel researcherCount={researchLabAgents.length} />
             ),
             settings: (
               <ResearchSettings
