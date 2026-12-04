@@ -22,6 +22,11 @@
   --workspace-code-surface: #eeeee7;
   --workspace-shadow-soft: 0 10px 36px color-mix(in srgb, #30382f 8%, transparent);
   --workspace-shadow-dialog: 0 24px 90px color-mix(in srgb, #30382f 18%, transparent);
+  --workspace-field-bg: #ffffff;
+  --workspace-field-text: #15201b;
+  --workspace-field-placeholder: #5a6660;
+  --workspace-field-disabled-bg: #e9ede9;
+  --workspace-field-disabled-text: #5a6660;
 }
 
 .research-workspace .workspace-nav-group {

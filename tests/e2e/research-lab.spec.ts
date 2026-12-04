@@ -418,6 +418,7 @@ test("actual app routes lab selection, running status and task replies through t
   await page.setViewportSize({ width: 1050, height: 800 });
   await expectWorkspaceWithoutHorizontalClipping(page);
   await page.setViewportSize({ width: 390, height: 844 });
+  await navigation.getByRole("button", { name: "더보기", exact: true }).click();
   await navigation.getByRole("button", { name: "연구원", exact: true }).click();
   await page
     .getByRole("button", { name: /통합 연구원.*새 연구 요청/ })
@@ -434,6 +435,7 @@ test("actual app routes lab selection, running status and task replies through t
   await expect(
     page.getByRole("heading", { name: "연구원", exact: true }),
   ).toBeVisible();
+  await navigation.getByRole("button", { name: "더보기", exact: true }).click();
   await navigation.getByRole("button", { name: "설정", exact: true }).click();
   await expect(
     page.getByRole("textbox", { name: "연구실 이름" }),

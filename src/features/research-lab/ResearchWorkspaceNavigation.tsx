@@ -1,12 +1,13 @@
 "use client";
 
-import { type ReactNode, useEffect, useRef } from "react";
+import { type ReactNode, useEffect, useRef, useState } from "react";
 import {
   ClipboardList,
   FileCheck2,
   FlaskConical,
   Gauge,
   MessageSquare,
+  MoreHorizontal,
   Server,
   Settings2,
   Users,
@@ -65,7 +66,15 @@ const SECTION_META = {
 
 const RESEARCH_SECTIONS: ResearchWorkspaceSection[] = ["work", "results", "researchers"];
 const OPERATION_SECTIONS: ResearchWorkspaceSection[] = ["infrastructure", "performance", "settings"];
+const MORE_SECTIONS: ResearchWorkspaceSection[] = ["researchers", "infrastructure", "performance", "settings"];
 const DEFAULT_PROJECT_LABEL = "CVEH · gvisor";
+const MOBILE_MORE_ID = "workspace-mobile-more";
+
+const CONNECTION_SHORT_LABEL = {
+  connected: "운영 중",
+  connecting: "준비 중",
+  disconnected: "복구 중",
+} as const;
 
 type Props = {
   open: boolean;
@@ -97,9 +106,12 @@ export function ResearchWorkspaceNavigation(props: Props) {
   const sectionButtonRefs = useRef<
     Partial<Record<ResearchWorkspaceSection, HTMLButtonElement>>
   >({});
+  const moreTabRef = useRef<HTMLButtonElement>(null);
+  const moreCloseRef = useRef<HTMLButtonElement>(null);
   const previousOpenRef = useRef(props.open);
   const lastSectionRef = useRef(props.section);
   const restoreSectionFocusRef = useRef(false);
+  const [moreOpen, setMoreOpen] = useState(false);
 
   useEffect(() => {
     applyLabTheme(readLabTheme());
@@ -119,6 +131,10 @@ export function ResearchWorkspaceNavigation(props: Props) {
     previousOpenRef.current = props.open;
   }, [props.open, props.section]);
 
+  useEffect(() => {
+    if (moreOpen) moreCloseRef.current?.focus();
+  }, [moreOpen]);
+
   const connectionLabel =
     props.connectionStatus === "connected"
       ? "Runtime 연결 · Security Labs 운영 중"
@@ -135,6 +151,14 @@ export function ResearchWorkspaceNavigation(props: Props) {
   const closeSection = () => {
     restoreSectionFocusRef.current = true;
     props.onCloseSection();
+  };
+  const closeMore = () => {
+    setMoreOpen(false);
+    moreTabRef.current?.focus();
+  };
+  const selectFromMore = (section: ResearchWorkspaceSection) => {
+    setMoreOpen(false);
+    select(section);
   };
   const navButton = (id: ResearchWorkspaceSection) => {
     const { icon: Icon, label } = SECTION_META[id];
@@ -156,6 +180,7 @@ export function ResearchWorkspaceNavigation(props: Props) {
   };
   const queue = props.queue;
   const queueFull = queue ? queue.waiting >= queue.maxWaiting : false;
+  const moreActive = props.open && MORE_SECTIONS.includes(props.section);
   return (
     <>
       <header className="workspace-header">
@@ -190,7 +215,10 @@ export function ResearchWorkspaceNavigation(props: Props) {
               aria-atomic="true"
             >
               <i />
-              {connectionLabel}
+              <span className="workspace-connection-full">{connectionLabel}</span>
+              <span className="workspace-connection-short" aria-hidden="true">
+                {CONNECTION_SHORT_LABEL[props.connectionStatus]}
+              </span>
             </span>
             <span className="workspace-count">
               연구원 {props.researcherCount}명
@@ -255,6 +283,78 @@ export function ResearchWorkspaceNavigation(props: Props) {
           </span>
           {OPERATION_SECTIONS.map(navButton)}
         </div>
+        <div className="workspace-mobile-tabs">
+          <button
+            type="button"
+            aria-current={!props.open ? "page" : undefined}
+            onClick={home}
+          >
+            <FlaskConical size={20} />
+            <span>연구실</span>
+          </button>
+          <button
+            type="button"
+            aria-current={props.open && props.section === "work" ? "page" : undefined}
+            onClick={() => select("work")}
+          >
+            <ClipboardList size={20} />
+            <span>작업</span>
+          </button>
+          <button
+            type="button"
+            aria-current={props.open && props.section === "results" ? "page" : undefined}
+            onClick={() => select("results")}
+          >
+            <FileCheck2 size={20} />
+            <span>결과</span>
+          </button>
+          <button
+            type="button"
+            ref={moreTabRef}
+            aria-expanded={moreOpen}
+            aria-controls={moreOpen ? MOBILE_MORE_ID : undefined}
+            data-active={moreActive}
+            onClick={() => setMoreOpen((value) => !value)}
+          >
+            <MoreHorizontal size={20} />
+            <span>더보기</span>
+          </button>
+        </div>
+        {moreOpen ? (
+          <div
+            id={MOBILE_MORE_ID}
+            className="workspace-mobile-sheet"
+            role="region"
+            aria-label="더보기 메뉴"
+            onKeyDown={(event) => {
+              if (event.key === "Escape") closeMore();
+            }}
+          >
+            <div className="workspace-mobile-sheet-head">
+              <h2>더보기</h2>
+              <button
+                type="button"
+                ref={moreCloseRef}
+                className="workspace-icon-button"
+                onClick={closeMore}
+                aria-label="더보기 닫기"
+              >
+                <X size={20} />
+              </button>
+            </div>
+            <div className="workspace-mobile-sheet-list">
+              {MORE_SECTIONS.map((id) => {
+                const { icon: Icon, label } = SECTION_META[id];
+                return (
+                  <button key={id} type="button" onClick={() => selectFromMore(id)}>
+                    <Icon size={20} />
+                    <span>{label}</span>
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+        ) : null}
       </nav>
       {props.open ? (
         <section

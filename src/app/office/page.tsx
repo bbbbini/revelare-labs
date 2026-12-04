@@ -2,6 +2,7 @@ import { Suspense } from "react";
 import { RunningAvatarLoader } from "@/features/agents/components/RunningAvatarLoader";
 import { AgentStoreProvider } from "@/features/agents/state/store";
 import { OfficeScreen } from "@/features/office/screens/OfficeScreen";
+import { ResearchLabPreviewScreen } from "@/features/research-lab/ResearchLabPreviewScreen";
 import { researchLabAssetsAvailable } from "@/lib/office/researchLabAssets";
 
 export const dynamic = "force-dynamic";
@@ -33,7 +34,13 @@ function OfficeLoadingFallback() {
   );
 }
 
-export default async function OfficePage() {
+type OfficePageProps = {
+  searchParams: Promise<Record<string, string | string[] | undefined>>;
+};
+
+export default async function OfficePage({ searchParams }: OfficePageProps) {
+  const params = await searchParams;
+  if (params.uiPreview === "1") return <ResearchLabPreviewScreen />;
   const showHermesConsole = readDebugFlag(process.env.DEBUG);
   const defaultRenderMode = await researchLabAssetsAvailable() ? "lab" : "2d";
 

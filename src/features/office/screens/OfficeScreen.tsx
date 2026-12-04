@@ -37,8 +37,7 @@ import {
   saveOfficeRenderMode,
   type OfficeRenderMode,
 } from "@/features/office/renderMode";
-import { RunningAvatarLoader } from "@/features/agents/components/RunningAvatarLoader";
-import { GatewayConnectScreen } from "@/features/agents/components/GatewayConnectScreen";
+import { ResearchRuntimeNotice } from "@/features/research-lab/ResearchRuntimeNotice";
 import { useAgentStore, type AgentState } from "@/features/agents/state/store";
 import {
   buildAgentMainSessionKey,
@@ -4911,32 +4910,13 @@ export function OfficeScreen({
       data-chat-open={chatOpen && !debugEnabled}
       data-panel-open={sidebarOpen}
     >
-      {showGatewayLoadingOverlay ? (
-        <div
-          className="workspace-connection-overlay pointer-events-none absolute inset-0 z-40 flex items-center justify-center"
-          aria-label="런타임 연결 중"
-          role="status"
-        >
-          <div className="ui-card px-8 py-6">
-            <RunningAvatarLoader
-              size={28}
-              trackWidth={76}
-              label="런타임에 연결 중..."
-              labelClassName="workspace-loading-label"
-            />
-          </div>
-        </div>
-      ) : null}
-      {showGatewayConnectOverlay ? (
-        <div className="workspace-connection-overlay pointer-events-auto absolute inset-0 z-50 flex items-start justify-center overflow-y-auto px-4 py-10">
-          <div className="workspace-connect-card mb-10 w-full max-w-[760px]">
-            <GatewayConnectScreen
-              status={status}
-              error={gatewayError}
-              onConnect={() => void connect()}
-            />
-          </div>
-        </div>
+      {showGatewayLoadingOverlay || showGatewayConnectOverlay ? (
+        <ResearchRuntimeNotice
+          status={status}
+          error={gatewayError}
+          expanded={showGatewayConnectOverlay}
+          onConnect={() => void connect()}
+        />
       ) : null}
       <section
         className="workspace-stage relative h-full min-h-0 min-w-0 overflow-hidden"
@@ -5366,12 +5346,12 @@ export function OfficeScreen({
                 connected={status === "connected"}
                 automation={researchAutomation}
                 onSetAutomation={
-                  runtimeSupportsResearchAutomation
+                  runtimeSupportsResearchAutomation && status === "connected"
                     ? handleSetResearchAutomation
                     : undefined
                 }
                 onRunAutomation={
-                  runtimeSupportsResearchAutomation
+                  runtimeSupportsResearchAutomation && status === "connected"
                     ? handleRunResearchAutomation
                     : undefined
                 }
