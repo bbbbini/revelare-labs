@@ -138,7 +138,7 @@ const isAutoConnectTarget = (adapterType: StudioGatewayAdapterType, url: string)
 const LABS_RUNTIME_INITIAL_RETRY_ATTEMPTS = 5;
 
 const formatLabsRuntimeOfflineError = (url: string, detail: string) =>
-  `Labs Runtime(${url.trim()})에 연결하지 못했습니다. 레포 폴더에서 \`npm run labs-runtime\`이 실행 중인지 확인하세요. 잠시 후 자동으로 다시 시도하며, 연결 버튼으로 바로 다시 시도할 수 있습니다. (원인: ${detail})`;
+  `Security Labs(${url.trim()})를 준비하지 못했습니다. 앱 서버가 Labs Runtime을 자동으로 시작하며 잠시 후 다시 시도합니다. 문제가 계속되면 앱 서버 로그를 확인하세요. (원인: ${detail})`;
 
 export const resolveGatewayClientName = () => CONTROL_UI_CLIENT_ID;
 

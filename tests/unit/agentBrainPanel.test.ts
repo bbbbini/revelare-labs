@@ -236,7 +236,7 @@ describe("AgentBrainPanel", () => {
     );
 
     await waitFor(() => {
-      expect(screen.getByText("이 에이전트에는 아직 전용 SOUL.md 파일이 없습니다. 여기서 저장하면 작업 공간에 실제 파일이 만들어집니다.")).toBeInTheDocument();
+      expect(screen.getByText("이 연구원에는 아직 전용 SOUL.md 파일이 없습니다. 여기서 저장하면 작업 공간에 실제 파일이 만들어집니다.")).toBeInTheDocument();
     });
 
     expect(screen.getByLabelText("SOUL.md")).toHaveValue("");

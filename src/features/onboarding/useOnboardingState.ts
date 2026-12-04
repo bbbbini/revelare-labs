@@ -1,18 +1,20 @@
 /**
- * useOnboardingState — Tracks whether onboarding has been completed.
+ * Persists whether onboarding is new, dismissed for later, or completed.
  *
- * Uses localStorage so the wizard only shows once per browser.
- * The key is scoped to the Hermes3D app to avoid collisions.
- *
- * localStorage is an external store, so the value is read through
- * useSyncExternalStore: the server snapshot reports "completed" (the wizard
- * never flashes during SSR/hydration) and the client corrects it right after
- * hydration, which is the same first paint the old mount-effect produced
- * without setting state from an effect.
+ * The legacy completion key remains readable so existing users and older
+ * clients do not see onboarding again after this state model is introduced.
  */
 import { useCallback, useSyncExternalStore } from "react";
+import {
+  ONBOARDING_STEPS,
+  type OnboardingStepId,
+} from "@/features/onboarding/types";
 
-const STORAGE_KEY = "hermes3d:onboarding:completed";
+const LEGACY_COMPLETED_KEY = "hermes3d:onboarding:completed";
+const STATE_KEY = "hermes3d:onboarding:state";
+const LAST_STEP_KEY = "hermes3d:onboarding:last-step";
+
+export type OnboardingStatus = "new" | "dismissed" | "completed";
 
 const listeners = new Set<() => void>();
 
@@ -30,56 +32,97 @@ const subscribe = (listener: () => void): (() => void) => {
   };
 };
 
-const readCompleted = (): boolean => {
+const isOnboardingStep = (value: string | null): value is OnboardingStepId =>
+  ONBOARDING_STEPS.some((step) => step.id === value);
+
+const readSnapshot = (): string => {
   try {
-    return window.localStorage.getItem(STORAGE_KEY) === "true";
+    const savedStatus = window.localStorage.getItem(STATE_KEY);
+    const legacyCompleted =
+      window.localStorage.getItem(LEGACY_COMPLETED_KEY) === "true";
+    const status: OnboardingStatus =
+      savedStatus === "dismissed" || savedStatus === "completed"
+        ? savedStatus
+        : legacyCompleted
+          ? "completed"
+          : "new";
+    const savedStep = window.localStorage.getItem(LAST_STEP_KEY);
+    const lastStep = isOnboardingStep(savedStep) ? savedStep : "welcome";
+    return `${status}:${lastStep}`;
   } catch {
-    return false;
+    return "new:welcome";
   }
 };
 
-const readCompletedOnServer = (): boolean => true;
+const readServerSnapshot = (): string => "completed:welcome";
 
-const writeCompleted = (value: boolean): void => {
+const writeSnapshot = (
+  status: OnboardingStatus,
+  lastStep: OnboardingStepId,
+): void => {
   try {
-    if (value) {
-      window.localStorage.setItem(STORAGE_KEY, "true");
+    if (status === "new") {
+      window.localStorage.removeItem(STATE_KEY);
+      window.localStorage.removeItem(LAST_STEP_KEY);
+      window.localStorage.removeItem(LEGACY_COMPLETED_KEY);
     } else {
-      window.localStorage.removeItem(STORAGE_KEY);
+      window.localStorage.setItem(STATE_KEY, status);
+      window.localStorage.setItem(LAST_STEP_KEY, lastStep);
+      if (status === "completed") {
+        window.localStorage.setItem(LEGACY_COMPLETED_KEY, "true");
+      } else {
+        window.localStorage.removeItem(LEGACY_COMPLETED_KEY);
+      }
     }
   } catch {
-    // Storage might be unavailable in some environments.
+    // Storage may be unavailable in private or restricted environments.
   }
   emitChange();
 };
 
 export type OnboardingStateReturn = {
-  /** Whether the wizard should be shown. */
   showOnboarding: boolean;
-  /** Mark onboarding as complete (hides the wizard). */
+  status: OnboardingStatus;
+  lastStep: OnboardingStepId;
   completeOnboarding: () => void;
-  /** Reset onboarding (shows the wizard again). */
+  dismissOnboarding: (step: OnboardingStepId) => void;
   resetOnboarding: () => void;
 };
 
 export const useOnboardingState = (): OnboardingStateReturn => {
-  const completed = useSyncExternalStore(
+  const snapshot = useSyncExternalStore(
     subscribe,
-    readCompleted,
-    readCompletedOnServer,
+    readSnapshot,
+    readServerSnapshot,
   );
+  const separatorIndex = snapshot.indexOf(":");
+  const rawStatus = snapshot.slice(0, separatorIndex);
+  const rawStep = snapshot.slice(separatorIndex + 1);
+  const status: OnboardingStatus =
+    rawStatus === "dismissed" || rawStatus === "completed"
+      ? rawStatus
+      : "new";
+  const lastStep = isOnboardingStep(rawStep) ? rawStep : "welcome";
 
   const completeOnboarding = useCallback(() => {
-    writeCompleted(true);
+    writeSnapshot("completed", "complete");
+  }, []);
+
+  const dismissOnboarding = useCallback((step: OnboardingStepId) => {
+    const wasCompleted = readSnapshot().startsWith("completed:");
+    writeSnapshot(wasCompleted ? "completed" : "dismissed", step);
   }, []);
 
   const resetOnboarding = useCallback(() => {
-    writeCompleted(false);
+    writeSnapshot("new", "welcome");
   }, []);
 
   return {
-    showOnboarding: !completed,
+    showOnboarding: status === "new",
+    status,
+    lastStep,
     completeOnboarding,
+    dismissOnboarding,
     resetOnboarding,
   };
 };

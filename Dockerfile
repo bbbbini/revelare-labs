@@ -1,10 +1,9 @@
 # Hermes3D - 3D agent visualization for Hermes.
 # Multi-stage build: install prod deps -> build Next.js -> run with custom server.
 #
-# Node 22 is required: the runner ships next.config.ts without the `typescript`
-# devDependency, so Next auto-installs it at startup, which pulls in transitive
-# deps (e.g. camera-controls) that require Node >=22. On Node 20 that install
-# fails and the app crash-loops before ever binding to a port.
+# Node 22 is the container baseline because camera-controls@3.1.2 declares
+# engines.node >=22. The runner copies the lockfile-pinned `typescript` package
+# from the builder stage so Next loads next.config.ts offline.
 
 FROM node:22-slim AS deps
 WORKDIR /app
@@ -36,7 +35,9 @@ LABEL org.opencontainers.image.licenses="MIT"
 COPY --from=builder /app/.next ./.next
 COPY --from=builder /app/public ./public
 COPY --from=builder /app/server ./server
+COPY --from=builder /app/runtime ./runtime
 COPY --from=deps /app/node_modules ./node_modules
+COPY --from=builder /app/node_modules/typescript ./node_modules/typescript
 COPY --from=builder /app/package.json ./package.json
 COPY --from=builder /app/next.config.ts ./next.config.ts
 

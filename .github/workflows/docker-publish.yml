@@ -1,8 +1,7 @@
 name: Docker Publish
 
-# Publishes only from main and version tags. Feature branches build the app
-# in regular CI; publishing per branch just spams the registry and marks
-# every PR red when the push fails.
+# Publishes only from main and version tags. Feature branches and pull requests
+# are validated by ci.yml; publishing per branch would only spam the registry.
 on:
   push:
     branches:

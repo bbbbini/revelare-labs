@@ -1,9 +1,11 @@
 const http = require("node:http");
 const https = require("node:https");
 const next = require("next");
+const { loadEnvConfig } = require("@next/env");
 
 const { createAccessGate } = require("./access-gate");
 const { createGatewayProxy } = require("./gateway-proxy");
+const { startManagedLabsRuntime } = require("./labs-runtime-manager");
 const { assertPublicHostAllowed, resolveHosts } = require("./network-policy");
 const { loadUpstreamGatewaySettings } = require("./studio-settings");
 
@@ -65,6 +67,11 @@ const generateHttpsCert = async () => {
 
 async function main() {
   const dev = process.argv.includes("--dev");
+  loadEnvConfig(process.cwd(), dev);
+  const labsRuntime = await startManagedLabsRuntime({
+    env: process.env,
+    repoRoot: require("node:path").resolve(__dirname, ".."),
+  });
   const useHttps = process.argv.includes("--https") || process.env.HTTPS === "true";
   const hostnames = Array.from(new Set(resolveHosts(process.env)));
   const hostname = hostnames[0] ?? "127.0.0.1";
@@ -102,7 +109,12 @@ async function main() {
     verifyClient: (info) => accessGate.allowUpgrade(info.req),
   });
 
-  await app.prepare();
+  try {
+    await app.prepare();
+  } catch (error) {
+    await labsRuntime.close();
+    throw error;
+  }
   // Next's own upgrade listener is removed below, so route upgrades through the
   // router-server handler it would have used. app.getUpgradeHandler() returns
   // the inner server's handler, which leaves dev HMR sockets stuck in
@@ -170,6 +182,7 @@ async function main() {
     await Promise.all(servers.map((server, index) => listenOnHost(server, hostnames[index])));
   } catch (err) {
     await Promise.all(servers.map((server) => closeServer(server)));
+    await labsRuntime.close();
     throw err;
   }
 

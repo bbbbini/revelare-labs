@@ -7,17 +7,17 @@ const features = [
   {
     icon: Eye,
     title: "연구원 작업 보기",
-    description: "연구실에서 AI 연구원가 일하는 모습을 실시간으로 확인합니다",
+    description: "연구실에서 AI 연구원이 일하는 모습을 실시간으로 확인합니다",
   },
   {
     icon: Users,
     title: "연구원 관리",
-    description: "한곳에서 연구원를 만들고 설정하고 모니터링합니다",
+    description: "한곳에서 연구원을 만들고 설정하고 모니터링합니다",
   },
   {
     icon: MessageSquare,
     title: "대화와 승인",
-    description: "연구원와 대화하고, 실행 명령을 승인하고, 작업 결과를 검토합니다",
+    description: "연구원과 대화하고, 실행 명령을 승인하고, 작업 결과를 검토합니다",
   },
   {
     icon: Building2,
@@ -48,7 +48,7 @@ export const WelcomeStep = () => (
           className="rounded-lg border border-border bg-surface-2 px-3.5 py-3"
         >
           <div className="flex items-center gap-2">
-            <Icon className="h-4 w-4 shrink-0 text-amber-700" />
+            <Icon className="h-4 w-4 shrink-0 text-primary" />
             <span className="text-xs font-semibold text-foreground">{title}</span>
           </div>
           <p className="mt-1.5 text-[12px] leading-snug text-muted-foreground">

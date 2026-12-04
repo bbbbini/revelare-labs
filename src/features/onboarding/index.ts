@@ -8,6 +8,7 @@ export { OnboardingWizard } from "@/features/onboarding/components/OnboardingWiz
 export type { OnboardingWizardProps } from "@/features/onboarding/components/OnboardingWizard";
 export { useOnboardingState } from "@/features/onboarding/useOnboardingState";
 export type { OnboardingStateReturn } from "@/features/onboarding/useOnboardingState";
+export type { OnboardingStatus } from "@/features/onboarding/useOnboardingState";
 export {
   ONBOARDING_STEPS,
   type OnboardingStepId,

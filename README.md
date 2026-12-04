@@ -112,20 +112,23 @@ cp .env.example .env
 npm run dev
 ```
 
-Then open `http://localhost:3000` and configure the gateway URL and token in Studio.
-Studio now also persists the selected backend mode (`Hermes`, `Demo`, `Local`, `Hermes3D`, or `Custom`) and
-shows the active backend reported by the connected gateway.
+Then open `http://localhost:3000`. The Security Labs path initializes and starts
+its private loopback runtime automatically; no gateway URL or token entry is
+required. Operators can inspect compatibility backends with
+`/office?officeDebug=1`.
 
 ### Runtime profiles
 
-If you are integrating an orchestrator-backed runtime through the direct
-HTTP runtime seam, start your runtime first, then start Hermes3D:
+The bundled Labs Runtime starts with Studio by default. If you are integrating
+a different orchestrator-backed runtime through the direct HTTP seam, disable
+automatic startup with `LABS_RUNTIME_AUTOSTART=false`, start that runtime, and
+then start Hermes3D:
 
 ```bash
-npm run dev
+LABS_RUNTIME_AUTOSTART=false npm run dev
 ```
 
-Then open `http://localhost:3000`, choose `Local runtime`, `Hermes3D runtime`,
+Then open `/office?officeDebug=1`, choose `Local runtime`, `Hermes3D runtime`,
 or `Custom backend`, and point the upstream URL at your runtime boundary.
 Typical examples:
 
@@ -144,6 +147,14 @@ Current direct-runtime expectations:
 - `GET /registry`
 - `POST /v1/chat/completions`
 
+The bundled Labs Runtime also provides optional private persistence endpoints:
+
+- `GET /v1/sessions/history?session_id=...`
+- `POST /v1/sessions/reset`
+- `GET /v1/research/tasks?session_id=...`
+- `GET /v1/research/automation`
+- `POST /v1/research/automation` (`enabled` or `action: run-now`)
+
 The browser does not call that runtime directly. Hermes3D proxies the
 `custom` provider through its own same-origin route at
 `/api/runtime/custom`, which avoids browser-side CORS problems and keeps
@@ -151,7 +162,7 @@ the provider transport separate from the Hermes gateway path.
 
 ### Hermes adapter
 
-Hermes is the default backend. It is reached through the bundled gateway
+Hermes remains a compatibility backend. It is reached through the bundled gateway
 adapter, which speaks the Hermes3D gateway WebSocket protocol on one side
 and the Hermes HTTP API (`http://localhost:8642` by default) on the other:
 
@@ -270,7 +281,11 @@ See [`.env.example`](.env.example) for the full local development template.
 
 ### 2.5D research laboratory
 
-Open `/office?renderer=lab` for the research laboratory. The workspace provides research work, results, researchers and connection settings. Its dedicated researcher panel supports instructions, replies, follow-up queues and stopping a request. Work and result lists derive from restored conversation history; optional runtime management appears in advanced settings only when supported. The task panel opens beside the workspace on desktop and in a dedicated area on mobile. Selecting a researcher opens the existing chat; task status and results use the existing runtime connection. The scene shows up to seven researchers, and the researcher list supports the full roster.
+Open `/office?renderer=lab` for the research laboratory. The workspace provides research work, results, researchers and connection settings. Its dedicated researcher panel supports instructions, replies, follow-up queues and stopping a request. The Studio server initializes the private Labs Runtime state and starts or reuses the loopback runtime automatically, so product-facing onboarding and recovery only show Security Labs readiness and retry. Set `LABS_RUNTIME_AUTOSTART=false` only when an operator intentionally manages the runtime separately. Inherited backend, URL and token controls remain available to operators with `officeDebug=1`. With the bundled Labs Runtime, work status, failure reasons and Markdown result artifacts are restored from the private task history; other runtimes continue to derive the list from restored conversation history. Failed requests can be prepared for retry, and completed results can be inserted into a follow-up request. Optional runtime management appears in advanced settings only when supported. The task panel opens beside the workspace on desktop and in a dedicated area on mobile. The current bundled CVEH lane exposes Finn as its only connected researcher; this is the first integration scope, not the target lab roster. First-class role owners such as Max, the platform and operations engineer, may be connected and shown as separate researchers. Internal workers used by Finn, Max, or another role owner never become scene characters, seats, researcher counts, independent chats, or task cards; only safe aggregate activity is shown.
+
+The private runtime config can assign a researcher to an external local project with a display name and `read-only` or `workspace-write` mode. Personal paths and model choices stay in the untracked private config. While a Codex-backed task runs, safe lifecycle labels from the CLI event stream are persisted with the task and refreshed in the work card and researcher panel; commands, prompts, chain-of-thought and private output are not exposed as activity labels. The default first researcher is Finn (`researcher-1`), the vulnerability and hands-on researcher.
+
+The same private researcher config can enable bounded automatic research with an interval, a daily run limit, a consecutive-failure cutoff and an operator-defined mission. Automatic work uses the same single-job queue, read-only sandbox, private task history and artifact path as manual work. The research-work screen shows whether automation is running, paused or scheduled, its next run time, and controls for pause/resume and a one-shot run. Task cards show only a short title, decision value and next-action value by default; the full request and result remain available in collapsed audit details. Missions can require `작업명:`, `핵심 결론:` and `다음 작업:` as the first three short lines so new task records do not depend on truncating a long explanation. Codex JSON progress is streamed for safe lifecycle labels instead of retained in memory; final answers still use the bounded result artifact.
 
 Set `RESEARCH_LAB_ASSET_DIR` in your untracked local environment to the external display-asset directory. The required asset layout is defined in `src/lib/office/researchLabAssets.ts`; only those named PNGs are served. Images, prompts and private evidence are not bundled in this repository. With assets configured, new visitors default to the laboratory; without them, they default to the pixel office. Saved renderer preferences and explicit renderer links take precedence. The unavailable laboratory view also offers a pixel-office fallback.
 

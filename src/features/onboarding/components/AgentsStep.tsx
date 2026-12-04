@@ -14,7 +14,7 @@ export const AgentsStep = ({ agentCount, connected }: AgentsStepProps) => {
       <div className="flex flex-col items-center justify-center gap-3 py-8">
         <WifiOff className="h-8 w-8 text-muted-foreground" />
         <p className="text-sm text-muted-foreground">
-          연구원를 찾으려면 먼저 게이트웨이에 연결하세요.
+          연구원을 찾으려면 먼저 런타임에 연결하세요.
         </p>
       </div>
     );
@@ -27,10 +27,10 @@ export const AgentsStep = ({ agentCount, connected }: AgentsStepProps) => {
           <div className="flex h-12 w-12 items-center justify-center rounded-full bg-surface-2">
             <Bot className="h-6 w-6 text-muted-foreground" />
           </div>
-          <p className="text-sm font-medium text-foreground">연구원가 없습니다</p>
+          <p className="text-sm font-medium text-foreground">연구원이 없습니다</p>
           <p className="max-w-xs text-center text-xs text-muted-foreground">
-            게이트웨이는 연결되었지만 아직 설정된 연구원가 없습니다.
-            안내를 마친 뒤 연구원 사이드바에서 연구원를 만들 수
+            런타임은 연결되었지만 아직 설정된 연구원이 없습니다.
+            안내를 마친 뒤 연구원 메뉴에서 연구원을 만들 수
             있습니다.
           </p>
         </div>
@@ -41,7 +41,7 @@ export const AgentsStep = ({ agentCount, connected }: AgentsStepProps) => {
             <li>1. 연구원 메뉴의 추가 버튼을 누릅니다</li>
             <li>2. 연구원 이름과 모델을 고릅니다</li>
             <li>3. 스킬과 성격을 설정합니다</li>
-            <li>4. 연구원가 자기 책상에 나타나는 것을 확인합니다!</li>
+            <li>4. 연구원이 자기 책상에 나타나는 것을 확인합니다</li>
           </ol>
         </div>
       </div>
@@ -50,8 +50,8 @@ export const AgentsStep = ({ agentCount, connected }: AgentsStepProps) => {
 
   return (
     <div className="space-y-4">
-      <div className="flex items-center gap-3 rounded-lg border border-amber-500/20 bg-amber-500/10 px-4 py-3">
-        <Users className="h-5 w-5 text-amber-700" />
+      <div className="flex items-center gap-3 rounded-lg border border-border bg-accent px-4 py-3">
+        <Users className="h-5 w-5 text-primary" />
         <div>
           <p className="text-sm font-semibold text-foreground">
             연구원 {agentCount}명을 찾았습니다
@@ -64,7 +64,7 @@ export const AgentsStep = ({ agentCount, connected }: AgentsStepProps) => {
 
       <div className="space-y-2">
         <p className="text-xs font-medium text-foreground">
-          연구원와 할 수 있는 일:
+          연구원과 할 수 있는 일:
         </p>
         <div className="grid grid-cols-2 gap-2">
           {[

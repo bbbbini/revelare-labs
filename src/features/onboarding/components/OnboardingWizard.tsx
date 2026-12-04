@@ -5,8 +5,8 @@
  * and content slots for each onboarding phase.  Designed to be mounted
  * at the app root and dismissed once complete or skipped.
  */
-import { useCallback, useMemo, useState } from "react";
-import { ArrowLeft, ArrowRight, X } from "lucide-react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { Check, FlaskConical, X } from "lucide-react";
 
 import {
   getNextStep,
@@ -21,28 +21,30 @@ import { ConnectStep } from "@/features/onboarding/components/ConnectStep";
 import { AgentsStep } from "@/features/onboarding/components/AgentsStep";
 import { CompanyStep } from "@/features/onboarding/components/CompanyStep";
 import { CompleteStep } from "@/features/onboarding/components/CompleteStep";
-import type { StudioGatewayAdapterType } from "@/lib/studio/settings";
+const STEP_NAV_LABELS: Record<OnboardingStepId, string> = {
+  welcome: "시작",
+  prerequisites: "준비",
+  connect: "런타임 연결",
+  agents: "연구원 확인",
+  company: "연구팀 구성",
+  complete: "준비 완료",
+};
 
 export type OnboardingWizardProps = {
   /** Whether the gateway is currently connected. */
   gatewayConnected: boolean;
   /** Number of agents discovered. */
   agentCount: number;
-  /** Gateway URL (for the connect step). */
-  gatewayUrl: string;
-  /** Gateway token (for the connect step). */
-  token: string;
-  /** Callbacks for the connect step. */
-  onGatewayUrlChange: (value: string) => void;
-  onTokenChange: (value: string) => void;
+  /** Retries the Security Labs runtime connection. */
   onConnect: () => void;
-  /** Selected gateway backend and its setter (for the connect step). */
-  adapterType: StudioGatewayAdapterType;
-  onAdapterTypeChange: (value: StudioGatewayAdapterType) => void;
-  /** Called when the user finishes or dismisses the wizard. */
+  /** Called only after the final step is completed. */
   onComplete: () => void;
+  /** Saves the current step so the user can continue later. */
+  onDismiss: (step: OnboardingStepId) => void;
   /** Opens the reusable company builder. */
   onOpenCompanyBuilder: () => void;
+  /** Temporarily yields modal focus while the company builder is above it. */
+  focusSuspended?: boolean;
   initialStep?: OnboardingStepId;
   initialCompletedSteps?: OnboardingStepId[];
   createdCompanyName?: string | null;
@@ -56,15 +58,11 @@ export type OnboardingWizardProps = {
 export const OnboardingWizard = ({
   gatewayConnected,
   agentCount,
-  gatewayUrl,
-  token,
-  onGatewayUrlChange,
-  onTokenChange,
   onConnect,
-  adapterType,
-  onAdapterTypeChange,
   onComplete,
+  onDismiss,
   onOpenCompanyBuilder,
+  focusSuspended = false,
   initialStep = "welcome",
   initialCompletedSteps,
   createdCompanyName = null,
@@ -72,6 +70,9 @@ export const OnboardingWizard = ({
   connectionError,
   connecting,
 }: OnboardingWizardProps) => {
+  const overlayRef = useRef<HTMLDivElement>(null);
+  const dialogRef = useRef<HTMLDivElement>(null);
+  const closeButtonRef = useRef<HTMLButtonElement>(null);
   const [currentStep, setCurrentStep] = useState<OnboardingStepId>(initialStep);
   const [completedSteps, setCompletedSteps] = useState<Set<OnboardingStepId>>(
     () => new Set(initialCompletedSteps ?? []),
@@ -81,16 +82,112 @@ export const OnboardingWizard = ({
   const currentStepDef = ONBOARDING_STEPS[stepIndex];
   const totalSteps = ONBOARDING_STEPS.length;
 
-  const markComplete = useCallback(
-    (stepId: OnboardingStepId) => {
-      setCompletedSteps((prev) => {
-        const next = new Set(prev);
-        next.add(stepId);
-        return next;
-      });
-    },
-    [],
-  );
+  useEffect(() => {
+    if (focusSuspended) return;
+    const overlay = overlayRef.current;
+    const dialog = dialogRef.current;
+    const parent = overlay?.parentElement;
+    if (!overlay || !dialog || !parent) return;
+
+    const backgroundElements = new Map<
+      HTMLElement,
+      { inert: boolean; ariaHidden: string | null }
+    >();
+    const disableBackground = () => {
+      for (const element of Array.from(parent.children)) {
+        if (!(element instanceof HTMLElement) || element === overlay) continue;
+        if (!backgroundElements.has(element)) {
+          backgroundElements.set(element, {
+            inert: element.inert,
+            ariaHidden: element.getAttribute("aria-hidden"),
+          });
+        }
+        element.inert = true;
+        element.setAttribute("aria-hidden", "true");
+      }
+    };
+    disableBackground();
+    const backgroundObserver = new MutationObserver(disableBackground);
+    backgroundObserver.observe(parent, { childList: true });
+
+    closeButtonRef.current?.focus();
+
+    const handleFocusIn = (event: FocusEvent) => {
+      if (!dialog.contains(event.target as Node)) {
+        closeButtonRef.current?.focus();
+      }
+    };
+
+    document.addEventListener("focusin", handleFocusIn, true);
+    return () => {
+      backgroundObserver.disconnect();
+      document.removeEventListener("focusin", handleFocusIn, true);
+      for (const [element, previous] of backgroundElements) {
+        element.inert = previous.inert;
+        if (previous.ariaHidden === null) {
+          element.removeAttribute("aria-hidden");
+        } else {
+          element.setAttribute("aria-hidden", previous.ariaHidden);
+        }
+      }
+    };
+  }, [focusSuspended]);
+
+  useEffect(() => {
+    if (focusSuspended) return;
+    const dialog = dialogRef.current;
+    if (!dialog) return;
+
+    const getFocusableElements = () =>
+      Array.from(
+        dialog.querySelectorAll<HTMLElement>(
+          'a[href], button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])',
+        ),
+      ).filter(
+        (element) => !element.hidden && element.getClientRects().length > 0,
+      );
+
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape") {
+        event.preventDefault();
+        event.stopPropagation();
+        onDismiss(currentStep);
+        return;
+      }
+      if (event.key !== "Tab") return;
+
+      const focusableElements = getFocusableElements();
+      if (focusableElements.length === 0) {
+        event.preventDefault();
+        dialog.focus();
+        return;
+      }
+      const first = focusableElements[0];
+      const last = focusableElements[focusableElements.length - 1];
+      const active = document.activeElement;
+      if (event.shiftKey && (active === first || !dialog.contains(active))) {
+        event.preventDefault();
+        last.focus();
+      } else if (
+        !event.shiftKey &&
+        (active === last || !dialog.contains(active))
+      ) {
+        event.preventDefault();
+        first.focus();
+      }
+    };
+
+    document.addEventListener("keydown", handleKeyDown, true);
+    return () => document.removeEventListener("keydown", handleKeyDown, true);
+  }, [currentStep, focusSuspended, onDismiss]);
+
+  const markComplete = useCallback((stepId: OnboardingStepId) => {
+    setCompletedSteps((prev) => {
+      const next = new Set(prev);
+      next.add(stepId);
+      return next;
+    });
+  }, []);
 
   const goNext = useCallback(() => {
     markComplete(currentStep);
@@ -122,20 +219,16 @@ export const OnboardingWizard = ({
       case "connect":
         return (
           <ConnectStep
-            gatewayUrl={gatewayUrl}
-            token={token}
-            onGatewayUrlChange={onGatewayUrlChange}
-            onTokenChange={onTokenChange}
             onConnect={onConnect}
-            adapterType={adapterType}
-            onAdapterTypeChange={onAdapterTypeChange}
             connected={gatewayConnected}
             connecting={connecting}
             error={connectionError}
           />
         );
       case "agents":
-        return <AgentsStep agentCount={agentCount} connected={gatewayConnected} />;
+        return (
+          <AgentsStep agentCount={agentCount} connected={gatewayConnected} />
+        );
       case "company":
         return (
           <CompanyStep
@@ -157,70 +250,127 @@ export const OnboardingWizard = ({
   };
 
   return (
-    <div role="dialog" aria-modal="true" aria-label="연구실 시작 안내" className="workspace-onboarding fixed inset-0 z-[100000] flex items-center justify-center bg-[#f2f1ec]/95 backdrop-blur-sm">
-      <div className="relative mx-4 flex h-[min(92vh,640px)] w-full max-w-[560px] flex-col overflow-hidden rounded-xl border border-border bg-background shadow-2xl">
-        {/* Header */}
-        <div className="flex items-center justify-between border-b border-border px-6 py-4">
-          <div>
-            <h2 className="text-lg font-semibold text-foreground">
-              {currentStepDef?.title ?? "온보딩"}
-            </h2>
-            <p className="mt-0.5 text-xs text-muted-foreground">
-              {currentStepDef?.description}
-            </p>
+    <div
+      ref={overlayRef}
+      className="workspace-onboarding"
+      role="presentation"
+      inert={focusSuspended}
+      aria-hidden={focusSuspended || undefined}
+    >
+      <div
+        ref={dialogRef}
+        tabIndex={-1}
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="onboarding-title"
+        aria-describedby="onboarding-description"
+        className="workspace-onboarding-dialog"
+      >
+        <aside
+          className="workspace-onboarding-rail"
+          aria-label="시작 안내 진행 상황"
+        >
+          <div className="workspace-onboarding-brand">
+            <span>
+              <FlaskConical size={19} />
+            </span>
+            <div>
+              <strong>REVELARE</strong>
+              <small>SECURITY LABS</small>
+            </div>
           </div>
-          <button
-            type="button"
-            className="flex h-8 w-8 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-surface-2 hover:text-foreground"
-            onClick={onComplete}
-            aria-label="온보딩 닫기"
-            title="온보딩 건너뛰기"
+          <ol>
+            {ONBOARDING_STEPS.map((step, idx) => {
+              const complete = completedSteps.has(step.id) || idx < stepIndex;
+              const current = step.id === currentStep;
+              return (
+                <li
+                  key={step.id}
+                  data-current={current}
+                  data-complete={complete}
+                  aria-current={current ? "step" : undefined}
+                >
+                  <span>{complete ? <Check size={13} /> : idx + 1}</span>
+                  <div>
+                    <strong>{STEP_NAV_LABELS[step.id]}</strong>
+                    <small>{step.description}</small>
+                  </div>
+                </li>
+              );
+            })}
+          </ol>
+          <p>설정에서 언제든 다시 실행할 수 있습니다.</p>
+        </aside>
+
+        <div className="workspace-onboarding-main">
+          <header className="workspace-onboarding-header">
+            <div>
+              <span className="workspace-eyebrow">
+                시작 안내 · {stepIndex + 1} / {totalSteps}
+              </span>
+              <h2 id="onboarding-title">
+                {currentStepDef?.title ?? "시작 안내"}
+              </h2>
+              <p id="onboarding-description">{currentStepDef?.description}</p>
+            </div>
+            <span
+              className="workspace-onboarding-step-announcement sr-only"
+              role="status"
+              aria-live="polite"
+              aria-atomic="true"
+            >
+              {stepIndex + 1}단계: {currentStepDef?.title ?? "시작 안내"}
+            </span>
+            <button
+              ref={closeButtonRef}
+              type="button"
+              className="workspace-icon-button"
+              onClick={() => onDismiss(currentStep)}
+              aria-label="나중에 계속"
+              title="현재 단계를 저장하고 나중에 계속합니다"
+            >
+              <X size={18} />
+            </button>
+          </header>
+
+          <div
+            className="workspace-onboarding-progress"
+            role="progressbar"
+            aria-label="시작 안내 진행률"
+            aria-valuemin={1}
+            aria-valuemax={totalSteps}
+            aria-valuenow={stepIndex + 1}
           >
-            <X className="h-4 w-4" />
-          </button>
-        </div>
-
-        {/* Progress bar */}
-        <div className="flex gap-1.5 px-6 pt-4">
-          {ONBOARDING_STEPS.map((step, idx) => (
-            <div
-              key={step.id}
-              className={`h-1 flex-1 rounded-full transition-colors ${
-                idx <= stepIndex
-                  ? "bg-primary"
-                  : completedSteps.has(step.id)
-                    ? "bg-primary/40"
-                    : "bg-surface-2"
-              }`}
+            <span
+              style={{ width: `${((stepIndex + 1) / totalSteps) * 100}%` }}
             />
-          ))}
-        </div>
-
-        {/* Step content */}
-        <div className="min-h-0 flex-1 overflow-y-auto px-6 py-4">{renderStepContent()}</div>
-
-        {/* Footer navigation */}
-        <div className="flex items-center justify-between border-t border-border px-6 py-4">
-          <div>
-            {stepIndex > 0 ? (
-              <button
-                type="button"
-                className="inline-flex items-center gap-1.5 rounded-md px-3 py-2 text-xs font-medium text-foreground transition-colors hover:bg-surface-2 hover:text-foreground"
-                onClick={goPrev}
-              >
-                <ArrowLeft className="h-3.5 w-3.5" />
-                이전
-              </button>
-            ) : null}
           </div>
-          <div className="flex items-center gap-3">
-            <span className="text-xs text-muted-foreground">
+
+          <div className="workspace-onboarding-content">
+            {renderStepContent()}
+          </div>
+
+          <footer className="workspace-onboarding-footer">
+            <div>
+              {stepIndex > 0 ? (
+                <button
+                  type="button"
+                  className="ui-btn-secondary"
+                  onClick={goPrev}
+                >
+                  이전
+                </button>
+              ) : (
+                <span />
+              )}
+            </div>
+            <span>
               {stepIndex + 1} / {totalSteps}
             </span>
             {currentStep === "complete" ? (
               <button
                 type="button"
-                className="inline-flex items-center gap-1.5 rounded-md bg-primary px-4 py-2 text-xs font-semibold text-primary-foreground transition-colors hover:bg-primary/90"
+                className="ui-btn-primary"
                 onClick={onComplete}
               >
                 연구실 입장
@@ -228,17 +378,16 @@ export const OnboardingWizard = ({
             ) : (
               <button
                 type="button"
-                className="inline-flex items-center gap-1.5 rounded-md bg-surface-2 px-4 py-2 text-xs font-semibold text-foreground transition-colors hover:bg-surface-2 disabled:cursor-not-allowed disabled:opacity-40"
+                className="ui-btn-primary"
                 onClick={goNext}
                 disabled={!canGoNext}
               >
                 {currentStep === "connect" && !gatewayConnected
-                  ? "먼저 연결하세요"
+                  ? "연결 후 계속"
                   : "다음"}
-                <ArrowRight className="h-3.5 w-3.5" />
               </button>
             )}
-          </div>
+          </footer>
         </div>
       </div>
     </div>

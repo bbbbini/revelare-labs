@@ -44,8 +44,7 @@ describe("officeRenderMode", () => {
     expect(resolveInitialOfficeRenderMode()).toBe("2d");
   });
 
-  it("defaults to 3d without a stored choice, even without WebGL (jsdom)", () => {
-    // The 3D office is the product default; a stored 2D choice still wins.
-    expect(resolveInitialOfficeRenderMode()).toBe("3d");
+  it("defaults to the research lab without a stored choice", () => {
+    expect(resolveInitialOfficeRenderMode()).toBe("lab");
   });
 });

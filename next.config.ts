@@ -28,7 +28,12 @@ const securityHeaders = [
       "media-src 'self' blob: data: http: https:",
       "worker-src 'self' blob:",
       "object-src 'none'",
-      "upgrade-insecure-requests",
+      // WebKit upgrades same-origin Next.js chunks on an HTTP development
+      // server when this directive is present, so only emit it on the
+      // production deployment where HTTPS is required.
+      ...(process.env.NODE_ENV === "production"
+        ? ["upgrade-insecure-requests"]
+        : []),
     ].join("; "),
   },
   {

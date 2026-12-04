@@ -146,4 +146,27 @@ describe("custom runtime transcript restore", () => {
     expect(reset?.method).toBe("POST");
     expect(reset?.body).toEqual({ session_id: SESSION });
   });
+
+  it("loads durable research task history from the Labs Runtime", async () => {
+    const tasks = [{
+      id: "task-1",
+      researcherId: "researcher-1",
+      sessionId: SESSION,
+      request: "검토 요청",
+      result: "검토 결과",
+      status: "completed",
+    }];
+    const calls = mockRuntime({
+      "/v1/research/tasks": () => json({ session_id: SESSION, tasks }),
+    });
+    const provider = createProvider();
+    await expect(provider.call("research.tasks.list", { sessionKey: SESSION })).resolves.toEqual({
+      sessionKey: SESSION,
+      tasks,
+      automation: null,
+    });
+    expect(calls[0].pathname).toBe(
+      `/v1/research/tasks?session_id=${encodeURIComponent(SESSION)}`
+    );
+  });
 });

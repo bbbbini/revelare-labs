@@ -50,9 +50,27 @@ export async function requestCustomRuntime<T = unknown>({
   });
   if (!response.ok) {
     const text = await response.text();
+    let message = text.trim();
+    try {
+      const parsed = JSON.parse(text) as {
+        error?: string | { message?: string; code?: string };
+      };
+      if (typeof parsed.error === "string" && parsed.error.trim()) {
+        message = parsed.error.trim();
+      } else if (
+        parsed.error &&
+        typeof parsed.error === "object" &&
+        typeof parsed.error.message === "string" &&
+        parsed.error.message.trim()
+      ) {
+        message = parsed.error.message.trim();
+      }
+    } catch {
+      // Preserve a plain-text upstream error.
+    }
     throw Object.assign(
       new Error(
-        text.trim() || `Custom runtime request failed (${response.status}) for ${pathname}.`
+        message || `Custom runtime request failed (${response.status}) for ${pathname}.`
       ),
       { status: response.status }
     );

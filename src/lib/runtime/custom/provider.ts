@@ -33,6 +33,8 @@ const CUSTOM_RUNTIME_CAPABILITIES: ReadonlySet<RuntimeCapability> = new Set([
   "agent-handoffs",
   "models",
   "agent-roles",
+  "research-tasks",
+  "research-automation",
 ]);
 
 type CustomRuntimeStateResponse = {
@@ -302,6 +304,12 @@ export class CustomRuntimeProvider implements RuntimeProvider {
         return (await this.callChatAbort(params)) as T;
       case "sessions.reset":
         return (await this.callSessionsReset(params)) as T;
+      case "research.tasks.list":
+        return (await this.callResearchTasksList(params)) as T;
+      case "research.automation.set":
+        return (await this.callResearchAutomationSet(params)) as T;
+      case "research.automation.run":
+        return (await this.callResearchAutomationRun()) as T;
       case "sessions.patch":
         return this.callSessionsPatch(params) as T;
       case "agent.wait":
@@ -727,6 +735,46 @@ export class CustomRuntimeProvider implements RuntimeProvider {
     this.sessions.delete(key);
     this.restoredSessionKeys.add(key);
     return { ok: true };
+  }
+
+  private async callResearchTasksList(rawParams: unknown) {
+    const params = isRecord(rawParams) ? rawParams : {};
+    const sessionKey = typeof params.sessionKey === "string" ? params.sessionKey.trim() : "";
+    if (!sessionKey) {
+      throw new Error("Custom runtime requires sessionKey for research.tasks.list.");
+    }
+    const payload = await this.fetchJson(
+      `/v1/research/tasks?session_id=${encodeURIComponent(sessionKey)}`
+    );
+    return {
+      sessionKey,
+      tasks: isRecord(payload) && Array.isArray(payload.tasks) ? payload.tasks : [],
+      automation: isRecord(payload) && isRecord(payload.automation)
+        ? payload.automation
+        : null,
+    };
+  }
+
+  private async callResearchAutomationSet(rawParams: unknown) {
+    const params = isRecord(rawParams) ? rawParams : {};
+    if (typeof params.enabled !== "boolean") {
+      throw new Error("Custom runtime requires enabled for research.automation.set.");
+    }
+    return requestCustomRuntime({
+      runtimeUrl: this.baseUrl,
+      pathname: "/v1/research/automation",
+      method: "POST",
+      body: { enabled: params.enabled },
+    });
+  }
+
+  private async callResearchAutomationRun() {
+    return requestCustomRuntime({
+      runtimeUrl: this.baseUrl,
+      pathname: "/v1/research/automation",
+      method: "POST",
+      body: { action: "run-now" },
+    });
   }
 
   // The chat UI syncs session settings before sending. Sessions live in this

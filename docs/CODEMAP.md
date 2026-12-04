@@ -68,7 +68,7 @@
 1. 어댑터 선택: `src/lib/runtime/createRuntimeProvider.ts`. Studio 설정의 adapter가 `custom`(또는 `local`, `hermes3d`)이면 `CustomRuntimeProvider`를 만든다.
 2. 런타임 호출: `src/lib/runtime/custom/provider.ts`
    - `GET /health`, `GET /state`, `GET /registry`로 런타임을 설명하고 에이전트를 만든다. 에이전트는 `state.active`의 키, 없으면 `state.identity`(`name`, `role`, `lane`, `model_id`)에서 1명을 만든다.
-   - 채팅은 `POST /v1/chat/completions`(`stream: false`)로 보낸다. 응답은 OpenAI 형식의 `choices[0].message.content`를 쓴다. 세션 기록은 메모리에서 관리하고 매 요청마다 전체 messages를 보낸다. Labs Runtime은 비공개 폴더에 기록을 저장하며, provider는 `GET /v1/sessions/history?session_id=...`로 기록을 복원한다. 이 선택적 경로가 없는 다른 런타임은 빈 세션으로 계속한다.
+   - 채팅은 `POST /v1/chat/completions`(`stream: false`)로 보낸다. 응답은 OpenAI 형식의 `choices[0].message.content`를 쓴다. 세션 기록은 메모리에서 관리하고 매 요청마다 전체 messages를 보낸다. Labs Runtime은 비공개 폴더에 기록을 저장하며, provider는 `GET /v1/sessions/history?session_id=...`로 기록을 복원한다. `GET /v1/research/tasks?session_id=...`를 지원하면 작업 상태·실패 사유·비공개 산출물 메타데이터도 복원한다. 선택 경로가 없는 다른 런타임은 대화 기반 목록으로 계속한다.
 3. 브라우저 → 서버: `src/lib/runtime/custom/http.ts`가 `POST /api/runtime/custom`에 `{runtimeUrl, pathname, method, body}`를 보낸다.
 4. 서버 프록시: `src/app/api/runtime/custom/route.ts`. 허용 호스트 목록은 `CUSTOM_RUNTIME_ALLOWLIST` 또는 `UPSTREAM_ALLOWLIST`이다. 목록이 없으면 production이 아닐 때 모든 호스트를 허용한다. 허용 목록이 명시되어 있으면 `CUSTOM_RUNTIME_TOKEN_FILE`(또는 `CUSTOM_RUNTIME_TOKEN`)의 토큰을 서버 측에서 `Authorization: Bearer`로 붙인다. 토큰은 브라우저에 전달되지 않는다.
    - 세션 설정 동기화(`sessions.patch`)는 provider 안에서 모델 선택만 기억하고 성공을 돌려준다. upstream에는 이 메서드가 없어 채팅 전송이 실패했다.
@@ -110,7 +110,7 @@
 
 ### 6.4 검증 (배포 전 필수, 하나라도 실패하면 배포 중단)
 1. import 그래프 검사: 공개 entrypoint에서 출발해 TypeScript 모듈 해석으로 도달 가능한 파일 전체를 구한다. 5절의 거부 경로(`src/lib/gateway/**`, `src/lib/runtime/**`, `server/**`, `runtime/**`, `src/app/api/**`, 채팅·연결·관리·Spotify·음성 모듈)에 하나라도 닿으면 실패한다. 이미 있는 `typescript` 패키지로 스크립트를 만들면 의존성을 추가하지 않아도 된다.
-2. 산출물 문자열 검사: 정적 export 결과물(JS, HTML, source map 포함)에서 금지 표식을 찾는다. 예: `/api/runtime/custom`, `/api/gateway/ws`, `/v1/chat/completions`, `chat.send`, `:7770`, `CUSTOM_RUNTIME`, `spotify`, `elevenlabs`, `security-labs-private`.
+2. 산출물 문자열 검사: 정적 export 결과물(JS, HTML, source map 포함)에서 금지 표식을 찾는다. 예: `/api/runtime/custom`, `/api/gateway/ws`, `/v1/chat/completions`, `/v1/research/tasks`, `chat.send`, `:7770`, `CUSTOM_RUNTIME`, `spotify`, `elevenlabs`, `security-labs-private`.
 3. 라우트 검사: 산출물에 `api/` 경로와 서버 함수가 없다.
 4. 콘텐츠 검사: 6.3의 타입 허용 목록과 금지 키워드 검사.
 
@@ -125,6 +125,8 @@
 | `runtime/providers.js` | `claude -p`, `codex exec` 실행. prompt는 stdin으로 넘기고, 연구원 비공개 작업 디렉터리에서 실행. timeout과 출력 크기 제한. API 키 환경변수 제거 |
 | `runtime/queue.js` | 작업 큐. 기본 동시 실행 1, 대기 최대 4 (초과 시 429) |
 | `runtime/prompt.js` | OpenAI 형식 messages를 한 번의 CLI 호출용 prompt로 변환 (길이 제한) |
+| `runtime/transcripts.js` | 세션 대화를 연구원별 비공개 폴더에 원자적으로 저장·복원·보관 |
+| `runtime/tasks.js` | 작업 상태·실패 사유와 Markdown 결과 산출물을 연구원별 비공개 폴더에 원자적으로 저장. 재시작 중단 작업은 재시도 가능한 실패로 복구 |
 | `runtime/init-private.js` | 비공개 폴더 구조와 토큰(0600) 생성. 레포 안 경로는 거부 |
 | `runtime/test/` | `npm run test:runtime` (node:test, CLI는 가짜 spawn으로 대체) |
 
@@ -139,6 +141,9 @@
 ~/security-labs-private/
   runtime/        token(0600), config.json
   researchers/researcher-1/workdir/   CLI 작업 디렉터리
+  researchers/researcher-1/sessions/  세션 대화 기록(0600)
+  researchers/researcher-1/tasks/     작업 이력(0600)
+  researchers/researcher-1/artifacts/ 결과 Markdown(0600)
   research/       연구 산출물
   drafts/         글 초안
   evidence/       검증 증거
@@ -148,12 +153,13 @@
 실행 순서:
 
 ```
-npm run labs-runtime:init
+# Studio가 기본적으로 비공개 상태와 Labs Runtime을 함께 준비·실행한다.
+npm run dev
+
+# 독립 운영이나 진단이 필요할 때만 자동 시작을 끄고 별도로 실행한다.
 npm run labs-runtime
-HOST=127.0.0.1 HERMES_STATE_DIR=~/security-labs-private/hermes3d-state \
-  CUSTOM_RUNTIME_ALLOWLIST=127.0.0.1 \
-  CUSTOM_RUNTIME_TOKEN_FILE=~/security-labs-private/runtime/token \
-  npm run dev
+LABS_RUNTIME_AUTOSTART=false npm run dev
 ```
 
-Studio에서 Custom backend를 고르고 URL `http://127.0.0.1:7770`으로 연결한다.
+일반 모드에서는 Studio가 Labs Runtime을 자동 선택한다. 호환 런타임을 직접
+연결하는 운영자만 `officeDebug=1`의 개발자 연결 설정을 사용한다.

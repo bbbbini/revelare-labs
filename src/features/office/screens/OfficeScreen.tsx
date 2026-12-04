@@ -11,12 +11,22 @@ import {
 import { useRouter } from "next/navigation";
 import { Mic } from "lucide-react";
 import dynamic from "next/dynamic";
-import { ResearchWorkspaceNavigation, type ResearchWorkspaceSection } from "@/features/research-lab/ResearchWorkspaceNavigation";
+import {
+  ResearchWorkspaceNavigation,
+  type ResearchWorkspaceSection,
+} from "@/features/research-lab/ResearchWorkspaceNavigation";
 import { ResearcherTaskPanel } from "@/features/research-lab/ResearcherTaskPanel";
 import { ResearchWorkPanel } from "@/features/research-lab/ResearchWorkPanel";
 import { ResearchSettings } from "@/features/research-lab/ResearchSettings";
 import { ResearchersPanel } from "@/features/research-lab/ResearchersPanel";
+import { formatResearcherMutationStatus } from "@/features/research-lab/statusMessages";
 import { ResearchLab2D } from "@/features/research-lab/ResearchLab2D";
+import {
+  buildResearchAutomationState,
+  buildPersistedResearchWork,
+  type ResearchAutomationState,
+  type ResearchWork,
+} from "@/features/research-lab/work";
 import type { OfficeAgent } from "@/features/retro-office/core/types";
 import { PixelOffice2D } from "@/features/pixel-office/PixelOffice2D";
 import {
@@ -74,9 +84,7 @@ import {
   type RemoteAgentChatMessage,
 } from "@/features/office/components/RemoteAgentChatPanel";
 import { useOfficeFloorRuntimePersistence } from "@/features/office/hooks/useOfficeFloorRuntimePersistence";
-import {
-  type RuntimeAgentMessageMode,
-} from "@/lib/runtime/agentMessaging";
+import { type RuntimeAgentMessageMode } from "@/lib/runtime/agentMessaging";
 import {
   DEFAULT_ACTIVE_FLOOR_ID,
   getOfficeFloor,
@@ -171,6 +179,7 @@ import { useTaskBoardController } from "@/features/office/tasks/useTaskBoardCont
 import {
   OnboardingWizard,
   useOnboardingState,
+  type OnboardingStepId,
 } from "@/features/onboarding";
 import { useFinalizedAssistantReplyListener } from "@/hooks/useFinalizedAssistantReplyListener";
 import { useStudioOfficePreference } from "@/hooks/useStudioOfficePreference";
@@ -203,7 +212,10 @@ import type { StandupAgentSnapshot } from "@/lib/office/standup/types";
 import type { SkillStatusEntry } from "@/lib/skills/types";
 
 const RetroOffice3D = dynamic(
-  () => import("@/features/retro-office/RetroOffice3D").then(module => module.RetroOffice3D),
+  () =>
+    import("@/features/retro-office/RetroOffice3D").then(
+      (module) => module.RetroOffice3D,
+    ),
   { ssr: false },
 );
 
@@ -372,7 +384,8 @@ const formatHermesValue = (value: string | null | undefined) => {
 };
 
 const buildPhoneCallOutputLine = (text: string) => `[phone booth] ${text}`;
-const buildTextMessageOutputLine = (text: string) => `[messaging booth] ${text}`;
+const buildTextMessageOutputLine = (text: string) =>
+  `[messaging booth] ${text}`;
 
 const buildIdentityFileDraft = (identity: AgentIdentityValues) => {
   const draft = createEmptyPersonalityDraft();
@@ -407,7 +420,8 @@ const shouldSuppressPhoneBoothAssistantReply = (params: {
   event: EventFrame;
   phoneCallByAgentId: Record<string, OfficePhoneCallRequest>;
 }): boolean => {
-  if (classifyGatewayEventKind(params.event.event) !== "runtime-chat") return false;
+  if (classifyGatewayEventKind(params.event.event) !== "runtime-chat")
+    return false;
   const payload = params.event.payload as ChatEventPayload | undefined;
   if (!payload?.sessionKey) return false;
   const message =
@@ -419,8 +433,8 @@ const shouldSuppressPhoneBoothAssistantReply = (params: {
   const text = extractText(payload.message)?.trim() ?? "";
   if (!text || !PHONE_BOOTH_ASSISTANT_FALLBACK_RE.test(text)) return false;
   const agentId =
-    params.agents.find((agent) => agent.sessionKey === payload.sessionKey)?.agentId ??
-    parseAgentIdFromSessionKey(payload.sessionKey);
+    params.agents.find((agent) => agent.sessionKey === payload.sessionKey)
+      ?.agentId ?? parseAgentIdFromSessionKey(payload.sessionKey);
   if (!agentId) return false;
   return Boolean(params.phoneCallByAgentId[agentId]);
 };
@@ -448,7 +462,7 @@ const renderHermesHighlightedText = (
     part.toLowerCase() === trimmedQuery.toLowerCase() ? (
       <mark
         key={`${part}-${index}`}
-        className="rounded bg-amber-300/25 px-0.5 text-amber-100"
+        className="workspace-event-console-highlight"
       >
         {part}
       </mark>
@@ -914,7 +928,9 @@ export function OfficeScreen({
   // re-render cascade through downstream useCallbacks).
   const debugEnabled = useMemo(() => {
     if (typeof window === "undefined") return false;
-    return new URLSearchParams(window.location.search).get("officeDebug") === "1";
+    return (
+      new URLSearchParams(window.location.search).get("officeDebug") === "1"
+    );
   }, []);
   const [settingsCoordinator] = useState(() =>
     createStudioSettingsCoordinator(),
@@ -929,29 +945,70 @@ export function OfficeScreen({
     token,
     selectedAdapterType,
     activeAdapterType,
-    localGatewayDefaults,
     error: gatewayError,
     connect,
     disconnect,
-    useLocalGatewayDefaults,
     setGatewayUrl,
     setToken,
     setSelectedAdapterType,
     supportsCapability,
-  } =
-    useRuntimeConnection(settingsCoordinator);
+  } = useRuntimeConnection(settingsCoordinator);
+  const labsRuntimeSelectionPendingRef = useRef(false);
+
+  useEffect(() => {
+    if (debugEnabled || !connectPromptReady) return;
+
+    if (selectedAdapterType !== "custom") {
+      labsRuntimeSelectionPendingRef.current = true;
+      disconnect();
+      setSelectedAdapterType("custom");
+      return;
+    }
+
+    if (!labsRuntimeSelectionPendingRef.current) return;
+    if (status === "connected" && activeAdapterType === "custom") {
+      labsRuntimeSelectionPendingRef.current = false;
+      return;
+    }
+    if (status !== "disconnected" || !gatewayUrl.trim()) return;
+
+    labsRuntimeSelectionPendingRef.current = false;
+    void connect();
+  }, [
+    activeAdapterType,
+    connect,
+    connectPromptReady,
+    debugEnabled,
+    disconnect,
+    gatewayUrl,
+    selectedAdapterType,
+    setSelectedAdapterType,
+    status,
+  ]);
+
   const runtimeSupportsSkills = supportsCapability("skills");
   const runtimeSupportsCron = supportsCapability("cron");
   const runtimeSupportsModels = supportsCapability("models");
-  const runtimeSupportsRunLifecycle = supportsCapability("runtime-agent-events");
+  const runtimeSupportsRunLifecycle = supportsCapability(
+    "runtime-agent-events",
+  );
+  const runtimeSupportsResearchTasks = supportsCapability("research-tasks");
+  const runtimeSupportsResearchAutomation = supportsCapability(
+    "research-automation",
+  );
   const { state, dispatch, hydrateAgents, setError, setLoading } =
     useAgentStore();
   const [agentsLoaded, setAgentsLoaded] = useState(false);
-  const [didAttemptGatewayConnect, setDidAttemptGatewayConnect] = useState(false);
-  const [showDelayedGatewayLoadingOverlay, setShowDelayedGatewayLoadingOverlay] =
+  const [didAttemptGatewayConnect, setDidAttemptGatewayConnect] =
     useState(false);
-  const [showDelayedGatewayConnectOverlay, setShowDelayedGatewayConnectOverlay] =
-    useState(false);
+  const [
+    showDelayedGatewayLoadingOverlay,
+    setShowDelayedGatewayLoadingOverlay,
+  ] = useState(false);
+  const [
+    showDelayedGatewayConnectOverlay,
+    setShowDelayedGatewayConnectOverlay,
+  ] = useState(false);
   const [clockTick, setClockTick] = useState(0);
   const [debugRows, setDebugRows] = useState<OfficeDebugRow[]>([]);
   const [feedEvents, setFeedEvents] = useState<OfficeFeedEvent[]>([]);
@@ -973,17 +1030,18 @@ export function OfficeScreen({
   const deskMonitorCacheRef = useRef<
     Map<string, { agent: AgentState; monitor: OfficeDeskMonitor }>
   >(new Map());
-  const [hermesLogEntries, setHermesLogEntries] = useState<
-    HermesLogEntry[]
-  >([]);
+  const [hermesLogEntries, setHermesLogEntries] = useState<HermesLogEntry[]>(
+    [],
+  );
   const [hermesConsoleVisible, setHermesConsoleVisible] = useState(false);
-  const [hermesConsoleCollapsed, setHermesConsoleCollapsed] =
-    useState(true);
+  const [hermesConsoleCollapsed, setHermesConsoleCollapsed] = useState(true);
   const [hermesConsoleSearch, setHermesConsoleSearch] = useState("");
   const [hermesConsoleCopyStatus, setHermesConsoleCopyStatus] = useState<
     "idle" | "copied" | "error"
   >("idle");
-  const taskBoardEventHandlerRef = useRef<(event: EventFrame) => void>(() => {});
+  const taskBoardEventHandlerRef = useRef<(event: EventFrame) => void>(
+    () => {},
+  );
   const taskBoardRefreshRef = useRef<() => Promise<void>>(async () => {});
   const [officeTriggerState, setOfficeTriggerState] = useState(() =>
     createOfficeAnimationTriggerState(),
@@ -1015,6 +1073,8 @@ export function OfficeScreen({
   const lastLoadAgentsStartedAtRef = useRef(0);
   const lastGatewayActivityAtRef = useRef(0);
   const stateRef = useRef(state);
+  const runtimeProviderRef = useRef(provider);
+  runtimeProviderRef.current = provider;
   const officeTriggerStateRef = useRef(officeTriggerState);
   const historyInFlightRef = useRef<Set<string>>(new Set());
   const lastTransportHistoryRefreshKeyRef = useRef<Record<string, string>>({});
@@ -1025,38 +1085,46 @@ export function OfficeScreen({
   const [remoteChatByAgentId, setRemoteChatByAgentId] = useState<
     Record<string, RemoteChatSessionState>
   >({});
-  const [agentEditorAgentId, setAgentEditorAgentId] = useState<string | null>(null);
+  const [agentEditorAgentId, setAgentEditorAgentId] = useState<string | null>(
+    null,
+  );
   const [agentEditorInitialSection, setAgentEditorInitialSection] =
     useState<AgentEditorSection>("avatar");
   const [createAgentWizardNonce, setCreateAgentWizardNonce] = useState(0);
   const [createAgentWizardOpen, setCreateAgentWizardOpen] = useState(false);
   const [createAgentBusy, setCreateAgentBusy] = useState(false);
-  const [createAgentModalError, setCreateAgentModalError] = useState<string | null>(
-    null,
-  );
+  const [createAgentModalError, setCreateAgentModalError] = useState<
+    string | null
+  >(null);
   const [companyBuilderOpen, setCompanyBuilderOpen] = useState(false);
   const [companyBuilderNonce, setCompanyBuilderNonce] = useState(0);
   const [companyBuilderBusy, setCompanyBuilderBusy] = useState(false);
-  const [companyBuilderError, setCompanyBuilderError] = useState<string | null>(null);
-  const [companyBuilderStatusLine, setCompanyBuilderStatusLine] = useState<string | null>(null);
-  const [companyBuilderInput, setCompanyBuilderInput] = useState<CompanyBuilderInput>({
-    businessDescription: "",
-    improvedBrief: "",
-  });
-  const [lastCompanyPlan, setLastCompanyPlan] = useState<CompanyBuilderPlan | null>(null);
+  const [companyBuilderError, setCompanyBuilderError] = useState<string | null>(
+    null,
+  );
+  const [companyBuilderStatusLine, setCompanyBuilderStatusLine] = useState<
+    string | null
+  >(null);
+  const [companyBuilderInput, setCompanyBuilderInput] =
+    useState<CompanyBuilderInput>({
+      businessDescription: "",
+      improvedBrief: "",
+    });
+  const [lastCompanyPlan, setLastCompanyPlan] =
+    useState<CompanyBuilderPlan | null>(null);
   const [companyCreatedSignal, setCompanyCreatedSignal] = useState(0);
-  const [createdCompanyName, setCreatedCompanyName] = useState<string | null>(null);
+  const [createdCompanyName, setCreatedCompanyName] = useState<string | null>(
+    null,
+  );
   const [officeCameraCenterSignal, setOfficeCameraCenterSignal] = useState(0);
   const [createAgentBlock, setCreateAgentBlock] =
     useState<CreateAgentBlockState | null>(null);
   const [deleteAgentBlock, setDeleteAgentBlock] =
     useState<OfficeDeleteMutationBlockState | null>(null);
-  const [preparedPhoneCallsByAgentId, setPreparedPhoneCallsByAgentId] = useState<
-    Record<string, PreparedPhoneCallEntry>
-  >({});
-  const [preparedTextMessagesByAgentId, setPreparedTextMessagesByAgentId] = useState<
-    Record<string, PreparedTextMessageEntry>
-  >({});
+  const [preparedPhoneCallsByAgentId, setPreparedPhoneCallsByAgentId] =
+    useState<Record<string, PreparedPhoneCallEntry>>({});
+  const [preparedTextMessagesByAgentId, setPreparedTextMessagesByAgentId] =
+    useState<Record<string, PreparedTextMessageEntry>>({});
   const promptedPhoneCallKeysRef = useRef<Set<string>>(new Set());
   const preparedPhoneCallKeysRef = useRef<Set<string>>(new Set());
   const spokenPhoneCallKeysRef = useRef<Set<string>>(new Set());
@@ -1071,7 +1139,8 @@ export function OfficeScreen({
   const [sidebarOpen, setSidebarOpen] = useState(false);
   const [marketplaceOpen, setMarketplaceOpen] = useState(false);
   // Resolve saved or explicitly requested views after hydration.
-  const [officeRenderMode, setOfficeRenderMode] = useState<OfficeRenderMode>(defaultRenderMode);
+  const [officeRenderMode, setOfficeRenderMode] =
+    useState<OfficeRenderMode>(defaultRenderMode);
   useEffect(() => {
     setOfficeRenderMode(resolveInitialOfficeRenderMode(defaultRenderMode));
   }, [defaultRenderMode]);
@@ -1091,7 +1160,9 @@ export function OfficeScreen({
     message: "",
     error: null,
   });
-  const [danceUntilByAgentId, setDanceUntilByAgentId] = useState<Record<string, number>>({});
+  const [danceUntilByAgentId, setDanceUntilByAgentId] = useState<
+    Record<string, number>
+  >({});
   const initJukeboxStore = useJukeboxStore((state) => state.init);
   const jukeboxToken = useJukeboxStore((state) => state.token);
   // Auto-open jukebox panel for legacy direct-auth callbacks.
@@ -1100,15 +1171,32 @@ export function OfficeScreen({
     const searchParams = new URL(window.location.href).searchParams;
     return searchParams.has("code");
   });
-  const [researchSection, setResearchSection] = useState<ResearchWorkspaceSection>("work");
+  const [researchSection, setResearchSection] =
+    useState<ResearchWorkspaceSection>("work");
+  const [durableResearchWork, setDurableResearchWork] = useState<
+    ResearchWork[] | null
+  >(null);
+  const [researchAutomation, setResearchAutomation] =
+    useState<ResearchAutomationState | null>(null);
+  const [researchTaskHistoryError, setResearchTaskHistoryError] = useState<
+    string | null
+  >(null);
   const pendingJukeboxCommandTimeoutsRef = useRef<
     Map<string, { requestKey: string; timeoutId: number }>
   >(new Map());
-  const handledJukeboxRequestKeyByAgentIdRef = useRef<Record<string, string>>({});
+  const handledJukeboxRequestKeyByAgentIdRef = useRef<Record<string, string>>(
+    {},
+  );
   const router = useRouter();
-  const { showOnboarding, completeOnboarding, resetOnboarding } =
-    useOnboardingState();
+  const {
+    showOnboarding,
+    status: onboardingStatus,
+    lastStep: onboardingLastStep,
+    completeOnboarding,
+    dismissOnboarding,
+  } = useOnboardingState();
   const [forceShowOnboarding, setForceShowOnboarding] = useState(false);
+  const onboardingReturnFocusRef = useRef<HTMLElement | null>(null);
   const activeFloor = getOfficeFloor();
 
   useEffect(() => {
@@ -1220,18 +1308,53 @@ export function OfficeScreen({
   });
   const showOnboardingWizard = showOnboarding || forceShowOnboarding;
   const handleOpenOnboarding = useCallback(() => {
-    resetOnboarding();
+    onboardingReturnFocusRef.current =
+      document.activeElement instanceof HTMLElement
+        ? document.activeElement
+        : null;
     setCompanyCreatedSignal(0);
     setCreatedCompanyName(null);
     setForceShowOnboarding(true);
-  }, [resetOnboarding]);
+  }, []);
+  const restoreOnboardingTriggerFocus = useCallback(() => {
+    const target = onboardingReturnFocusRef.current;
+    onboardingReturnFocusRef.current = null;
+    window.requestAnimationFrame(() => {
+      if (target?.isConnected) {
+        target.focus();
+        return;
+      }
+      document
+        .querySelector<HTMLElement>(
+          ".workspace-connect-form select, .workspace-navigation [aria-current='page'], .workspace-brand",
+        )
+        ?.focus();
+    });
+  }, []);
+  const handleDismissOnboarding = useCallback(
+    (step: OnboardingStepId) => {
+      dismissOnboarding(step);
+      setCompanyCreatedSignal(0);
+      setCreatedCompanyName(null);
+      setForceShowOnboarding(false);
+      restoreOnboardingTriggerFocus();
+    },
+    [dismissOnboarding, restoreOnboardingTriggerFocus],
+  );
   const handleCompleteOnboarding = useCallback(() => {
     completeOnboarding();
     setCompanyCreatedSignal(0);
     setCreatedCompanyName(null);
     setForceShowOnboarding(false);
     setOfficeCameraCenterSignal((current) => current + 1);
-  }, [completeOnboarding]);
+    restoreOnboardingTriggerFocus();
+  }, [completeOnboarding, restoreOnboardingTriggerFocus]);
+  const onboardingInitialStep: OnboardingStepId =
+    companyCreatedSignal > 0
+      ? "complete"
+      : forceShowOnboarding && onboardingStatus === "completed"
+        ? "welcome"
+        : onboardingLastStep;
 
   const handleAvatarProfileSave = useCallback(
     (agentId: string, profile: AgentAvatarProfile) => {
@@ -1252,7 +1375,11 @@ export function OfficeScreen({
   const focusLocalAgent = useCallback(
     (
       agentId: string,
-      options?: { openChat?: boolean; persistFloorId?: FloorId; selectStore?: boolean },
+      options?: {
+        openChat?: boolean;
+        persistFloorId?: FloorId;
+        selectStore?: boolean;
+      },
     ) => {
       setSelectedChatAgentId(agentId);
       if (options?.openChat !== false) {
@@ -1347,6 +1474,18 @@ export function OfficeScreen({
     stateRef.current = state;
   }, [state]);
 
+  const researchTaskRefreshKey = useMemo(
+    () =>
+      state.agents
+        .map(
+          (agent) =>
+            `${agent.sessionKey}:${agent.sessionEpoch ?? 0}:${agent.transcriptRevision ?? 0}:${agent.status}`,
+        )
+        .sort()
+        .join("|"),
+    [state.agents],
+  );
+
   const hasRunningAgents = useMemo(
     () =>
       state.agents.some(
@@ -1354,6 +1493,98 @@ export function OfficeScreen({
       ),
     [state.agents],
   );
+
+  useEffect(() => {
+    if (status !== "connected" || !runtimeSupportsResearchTasks) {
+      setDurableResearchWork(null);
+      setResearchAutomation(null);
+      setResearchTaskHistoryError(null);
+      return;
+    }
+    const agents = stateRef.current.agents;
+    const sessionKeys = [
+      ...new Set(agents.map((agent) => agent.sessionKey).filter(Boolean)),
+    ];
+    if (sessionKeys.length === 0) {
+      setDurableResearchWork([]);
+      setResearchTaskHistoryError(null);
+      return;
+    }
+    let cancelled = false;
+    let inFlight = false;
+    const refresh = async () => {
+      if (inFlight) return;
+      inFlight = true;
+      try {
+        const responses = await Promise.all(
+          sessionKeys.map((sessionKey) =>
+            runtimeProviderRef.current.call<{
+              tasks?: unknown[];
+              automation?: unknown;
+            }>(
+              "research.tasks.list",
+              { sessionKey },
+            ),
+          ),
+        );
+        if (cancelled) return;
+        const records = responses.flatMap((response) =>
+          Array.isArray(response.tasks) ? response.tasks : [],
+        );
+        setDurableResearchWork(
+          buildPersistedResearchWork(records, stateRef.current.agents),
+        );
+        setResearchAutomation(
+          buildResearchAutomationState(responses[0]?.automation),
+        );
+        setResearchTaskHistoryError(null);
+      } catch {
+        if (cancelled) return;
+        setDurableResearchWork(null);
+        setResearchTaskHistoryError(
+          "저장된 작업 이력을 불러오지 못해 현재 대화 내용만 표시합니다.",
+        );
+      } finally {
+        inFlight = false;
+      }
+    };
+    void refresh();
+    const timer = hasRunningAgents
+      ? window.setInterval(() => void refresh(), 1_000)
+      : null;
+    return () => {
+      cancelled = true;
+      if (timer !== null) window.clearInterval(timer);
+    };
+  }, [
+    activeAdapterType,
+    gatewayUrl,
+    hasRunningAgents,
+    researchTaskRefreshKey,
+    runtimeSupportsResearchTasks,
+    status,
+  ]);
+  const handleSetResearchAutomation = useCallback(async (enabled: boolean) => {
+    const response = await runtimeProviderRef.current.call<{
+      automation?: unknown;
+    }>("research.automation.set", { enabled });
+    setResearchAutomation(buildResearchAutomationState(response.automation));
+  }, []);
+  const handleRunResearchAutomation = useCallback(async () => {
+    const response = await runtimeProviderRef.current.call<{
+      automation?: unknown;
+    }>("research.automation.run", {});
+    setResearchAutomation(buildResearchAutomationState(response.automation));
+  }, []);
+  const activeResearchWorkByAgentId = useMemo(() => {
+    const active = new Map<string, ResearchWork>();
+    for (const task of durableResearchWork ?? []) {
+      if (task.status === "working" && !active.has(task.agentId)) {
+        active.set(task.agentId, task);
+      }
+    }
+    return active;
+  }, [durableResearchWork]);
   const hasDeleteMutationBlock = deleteAgentBlock?.kind === "delete-agent";
   const { enqueueConfigMutation } = useConfigMutationQueue({
     status,
@@ -1389,7 +1620,8 @@ export function OfficeScreen({
   }, [gatewayError]);
 
   const loadStudioSettings = useCallback(
-    (options?: StudioSettingsLoadOptions) => settingsCoordinator.loadSettings(options),
+    (options?: StudioSettingsLoadOptions) =>
+      settingsCoordinator.loadSettings(options),
     [settingsCoordinator],
   );
 
@@ -1432,7 +1664,10 @@ export function OfficeScreen({
       try {
         const settings = await loadStudioSettings({ maxAgeMs: 30_000 });
         if (!settings || cancelled) return;
-        const officePreference = resolveOfficePreferencePublic(settings, gatewayKey);
+        const officePreference = resolveOfficePreferencePublic(
+          settings,
+          gatewayKey,
+        );
         setCompanyBuilderInput({
           businessDescription: officePreference.companyPrompt,
           improvedBrief: officePreference.companyImprovedBrief,
@@ -1440,7 +1675,9 @@ export function OfficeScreen({
         if (officePreference.companyPlanJson.trim()) {
           try {
             setLastCompanyPlan(
-              JSON.parse(officePreference.companyPlanJson) as CompanyBuilderPlan,
+              JSON.parse(
+                officePreference.companyPlanJson,
+              ) as CompanyBuilderPlan,
             );
           } catch (error) {
             console.error("Failed to parse saved company plan.", error);
@@ -1460,162 +1697,168 @@ export function OfficeScreen({
     };
   }, [gatewayUrl, loadStudioSettings]);
 
-  const loadAgents = useCallback(async (options?: {
-    forceSettings?: boolean;
-    minIntervalMs?: number;
-    onlyWhenIdleForMs?: number;
-    settingsMaxAgeMs?: number;
-    silent?: boolean;
-  }) => {
-    if (status !== "connected") return;
-    if (loadAgentsInFlightRef.current) return loadAgentsInFlightRef.current;
-    const now = Date.now();
-    const minIntervalMs = options?.minIntervalMs ?? 0;
-    if (
-      minIntervalMs > 0 &&
-      now - lastLoadAgentsStartedAtRef.current < minIntervalMs
-    ) {
-      return;
-    }
-    const onlyWhenIdleForMs = options?.onlyWhenIdleForMs ?? 0;
-    if (
-      onlyWhenIdleForMs > 0 &&
-      now - lastGatewayActivityAtRef.current < onlyWhenIdleForMs
-    ) {
-      return;
-    }
-    lastLoadAgentsStartedAtRef.current = now;
-    const connectionEpochAtStart = connectionEpochRef.current;
-    const task = (async () => {
-      if (!options?.silent) {
-        setLoading(true);
+  const loadAgents = useCallback(
+    async (options?: {
+      forceSettings?: boolean;
+      minIntervalMs?: number;
+      onlyWhenIdleForMs?: number;
+      settingsMaxAgeMs?: number;
+      silent?: boolean;
+    }) => {
+      if (status !== "connected") return;
+      if (loadAgentsInFlightRef.current) return loadAgentsInFlightRef.current;
+      const now = Date.now();
+      const minIntervalMs = options?.minIntervalMs ?? 0;
+      if (
+        minIntervalMs > 0 &&
+        now - lastLoadAgentsStartedAtRef.current < minIntervalMs
+      ) {
+        return;
       }
-      try {
-        const settingsLoadOptions: StudioSettingsLoadOptions | undefined =
-          options?.forceSettings
-            ? { force: true }
-            : { maxAgeMs: options?.settingsMaxAgeMs ?? 60_000 };
-        const commands = await runStudioBootstrapLoadOperation({
-          client: provider,
-          gatewayUrl,
-          cachedConfigSnapshot: gatewayConfigSnapshot.current,
-          loadStudioSettings: () => loadStudioSettings(settingsLoadOptions),
-          isDisconnectLikeError: isGatewayDisconnectLikeError,
-          preferredSelectedAgentId: null,
-          hasCurrentSelection: false,
-          logError: console.error,
-        });
-        if (connectionEpochAtStart !== connectionEpochRef.current) {
-          return;
+      const onlyWhenIdleForMs = options?.onlyWhenIdleForMs ?? 0;
+      if (
+        onlyWhenIdleForMs > 0 &&
+        now - lastGatewayActivityAtRef.current < onlyWhenIdleForMs
+      ) {
+        return;
+      }
+      lastLoadAgentsStartedAtRef.current = now;
+      const connectionEpochAtStart = connectionEpochRef.current;
+      const task = (async () => {
+        if (!options?.silent) {
+          setLoading(true);
         }
-        executeStudioBootstrapLoadCommands({
-          commands,
-          setGatewayConfigSnapshot: (val: GatewayModelPolicySnapshot) => {
-            gatewayConfigSnapshot.current = val;
-          },
-          hydrateAgents,
-          dispatchUpdateAgent: (agentId, patch) => {
-            dispatch({ type: "updateAgent", agentId, patch });
-          },
-          setError,
-        });
-        if (connectionEpochAtStart !== connectionEpochRef.current) {
-          return;
-        }
-        const refreshedAgents = stateRef.current.agents;
-        const debugCollector: OfficeDebugRow[] = [];
-        const inferredByAgentId = new Map<string, boolean>();
-        await Promise.all(
-          refreshedAgents.map(async (agent) => {
+        try {
+          const settingsLoadOptions: StudioSettingsLoadOptions | undefined =
+            options?.forceSettings
+              ? { force: true }
+              : { maxAgeMs: options?.settingsMaxAgeMs ?? 60_000 };
+          const commands = await runStudioBootstrapLoadOperation({
+            client: provider,
+            gatewayUrl,
+            cachedConfigSnapshot: gatewayConfigSnapshot.current,
+            loadStudioSettings: () => loadStudioSettings(settingsLoadOptions),
+            isDisconnectLikeError: isGatewayDisconnectLikeError,
+            preferredSelectedAgentId: null,
+            hasCurrentSelection: false,
+            logError: console.error,
+          });
           if (connectionEpochAtStart !== connectionEpochRef.current) {
             return;
           }
-          try {
-            const inference = await inferRunningFromAgentSessions({
-              client: provider,
-              agentId: agent.agentId,
-            });
-            if (connectionEpochAtStart !== connectionEpochRef.current) {
-              return;
-            }
-            const inferredRunning = inference.inferredRunning;
-            inferredByAgentId.set(agent.agentId, inferredRunning);
-            if (inference.latestSessionUpdatedAtMs > 0) {
-              setLastSeenByAgentId((prev) => ({
-                ...prev,
-                [agent.agentId]: inference.latestSessionUpdatedAtMs,
-              }));
-            }
-            const nextStatus: AgentState["status"] = inferredRunning
-              ? "running"
-              : "idle";
-            if (agent.status !== nextStatus) {
-              dispatch({
-                type: "updateAgent",
-                agentId: agent.agentId,
-                patch: {
-                  status: nextStatus,
-                  runId: inferredRunning
-                    ? (agent.runId ?? `inferred-${agent.agentId}`)
-                    : null,
-                },
-              });
-            }
-            if (debugEnabled) {
-              debugCollector.push({
-                agentId: agent.agentId,
-                name: agent.name,
-                storeStatus: agent.status,
-                runId: agent.runId,
-                inferredRunning,
-                lastRole: inference.lastRole,
-                lastText: inference.lastText,
-                messageCount: inference.messageCount,
-                detectedSessionKey: inference.sessionKey,
-                inspectedSessions: inference.inspectedSessions.join(" | "),
-                inferenceSource: inference.inferenceSource,
-                at: new Date().toISOString(),
-              });
-            }
-          } catch (error) {
-            if (!isGatewayDisconnectLikeError(error)) {
-              console.warn(
-                "Failed to infer agent run state from history.",
-                error,
-              );
-            }
+          executeStudioBootstrapLoadCommands({
+            commands,
+            setGatewayConfigSnapshot: (val: GatewayModelPolicySnapshot) => {
+              gatewayConfigSnapshot.current = val;
+            },
+            hydrateAgents,
+            dispatchUpdateAgent: (agentId, patch) => {
+              dispatch({ type: "updateAgent", agentId, patch });
+            },
+            setError,
+          });
+          if (connectionEpochAtStart !== connectionEpochRef.current) {
+            return;
           }
-          }),
-        );
-        if (connectionEpochAtStart !== connectionEpochRef.current) {
-          return;
+          const refreshedAgents = stateRef.current.agents;
+          const debugCollector: OfficeDebugRow[] = [];
+          const inferredByAgentId = new Map<string, boolean>();
+          await Promise.all(
+            refreshedAgents.map(async (agent) => {
+              if (connectionEpochAtStart !== connectionEpochRef.current) {
+                return;
+              }
+              try {
+                const inference = await inferRunningFromAgentSessions({
+                  client: provider,
+                  agentId: agent.agentId,
+                });
+                if (connectionEpochAtStart !== connectionEpochRef.current) {
+                  return;
+                }
+                const inferredRunning = inference.inferredRunning;
+                inferredByAgentId.set(agent.agentId, inferredRunning);
+                if (inference.latestSessionUpdatedAtMs > 0) {
+                  setLastSeenByAgentId((prev) => ({
+                    ...prev,
+                    [agent.agentId]: inference.latestSessionUpdatedAtMs,
+                  }));
+                }
+                const nextStatus: AgentState["status"] = inferredRunning
+                  ? "running"
+                  : "idle";
+                if (agent.status !== nextStatus) {
+                  dispatch({
+                    type: "updateAgent",
+                    agentId: agent.agentId,
+                    patch: {
+                      status: nextStatus,
+                      runId: inferredRunning
+                        ? (agent.runId ?? `inferred-${agent.agentId}`)
+                        : null,
+                    },
+                  });
+                }
+                if (debugEnabled) {
+                  debugCollector.push({
+                    agentId: agent.agentId,
+                    name: agent.name,
+                    storeStatus: agent.status,
+                    runId: agent.runId,
+                    inferredRunning,
+                    lastRole: inference.lastRole,
+                    lastText: inference.lastText,
+                    messageCount: inference.messageCount,
+                    detectedSessionKey: inference.sessionKey,
+                    inspectedSessions: inference.inspectedSessions.join(" | "),
+                    inferenceSource: inference.inferenceSource,
+                    at: new Date().toISOString(),
+                  });
+                }
+              } catch (error) {
+                if (!isGatewayDisconnectLikeError(error)) {
+                  console.warn(
+                    "Failed to infer agent run state from history.",
+                    error,
+                  );
+                }
+              }
+            }),
+          );
+          if (connectionEpochAtStart !== connectionEpochRef.current) {
+            return;
+          }
+          if (debugEnabled) {
+            setDebugRows(debugCollector);
+            console.info(
+              "[office-debug] Reconciled agent state.",
+              debugCollector,
+            );
+          }
+          lastGatewayActivityAtRef.current = Date.now();
+          setAgentsLoaded(true);
+        } finally {
+          if (!options?.silent) {
+            setLoading(false);
+          }
+          loadAgentsInFlightRef.current = null;
         }
-        if (debugEnabled) {
-          setDebugRows(debugCollector);
-          console.info("[office-debug] Reconciled agent state.", debugCollector);
-        }
-        lastGatewayActivityAtRef.current = Date.now();
-        setAgentsLoaded(true);
-      } finally {
-        if (!options?.silent) {
-          setLoading(false);
-        }
-        loadAgentsInFlightRef.current = null;
-      }
-    })();
-    loadAgentsInFlightRef.current = task;
-    return task;
-  }, [
-    client,
-    debugEnabled,
-    dispatch,
-    gatewayUrl,
-    hydrateAgents,
-    loadStudioSettings,
-    setError,
-    setLoading,
-    status,
-  ]);
+      })();
+      loadAgentsInFlightRef.current = task;
+      return task;
+    },
+    [
+      client,
+      debugEnabled,
+      dispatch,
+      gatewayUrl,
+      hydrateAgents,
+      loadStudioSettings,
+      setError,
+      setLoading,
+      status,
+    ],
+  );
 
   const handleCloseCreateAgentWizard = useCallback(
     (createdAgentId: string | null) => {
@@ -1713,14 +1956,18 @@ export function OfficeScreen({
   const runCompanyBuilderAiTask = useCallback(
     async (prompt: string, statusText: string) => {
       if (status !== "connected") {
-        throw new Error("Connect to a runtime before using the company builder.");
+        throw new Error(
+          "Connect to a runtime before using the company builder.",
+        );
       }
       const livePlannerAgent = resolveCompanyPlanningAgent({
         agents: stateRef.current.agents,
         preferredAgentId: selectedChatAgentId ?? state.selectedAgentId,
       });
       if (!livePlannerAgent) {
-        throw new Error("Create or load at least one agent before using AI suggestions.");
+        throw new Error(
+          "Create or load at least one agent before using AI suggestions.",
+        );
       }
       setCompanyBuilderStatusLine(statusText);
       return runHermesPlanningPrompt({
@@ -1728,7 +1975,8 @@ export function OfficeScreen({
         dispatch,
         agent: livePlannerAgent,
         getAgent: (agentId) =>
-          stateRef.current.agents.find((entry) => entry.agentId === agentId) ?? null,
+          stateRef.current.agents.find((entry) => entry.agentId === agentId) ??
+          null,
         prompt,
       });
     },
@@ -1751,7 +1999,9 @@ export function OfficeScreen({
         return improvedBrief;
       } catch (error) {
         const message =
-          error instanceof Error ? error.message : "Failed to improve the company brief.";
+          error instanceof Error
+            ? error.message
+            : "Failed to improve the company brief.";
         setCompanyBuilderError(message);
         throw error;
       } finally {
@@ -1773,13 +2023,16 @@ export function OfficeScreen({
         const parsedPlan = parseCompanyPlanFromAssistantText(response);
         const nextInput: CompanyBuilderInput = {
           businessDescription: companyBuilderInput.businessDescription,
-          improvedBrief: brief === companyBuilderInput.businessDescription ? "" : brief,
+          improvedBrief:
+            brief === companyBuilderInput.businessDescription ? "" : brief,
         };
         persistCompanyBuilderSnapshot(nextInput, parsedPlan);
         return parsedPlan;
       } catch (error) {
         const message =
-          error instanceof Error ? error.message : "Failed to generate the company plan.";
+          error instanceof Error
+            ? error.message
+            : "Failed to generate the company plan.";
         setCompanyBuilderError(message);
         throw error;
       } finally {
@@ -1787,7 +2040,11 @@ export function OfficeScreen({
         setCompanyBuilderStatusLine(null);
       }
     },
-    [companyBuilderInput.businessDescription, persistCompanyBuilderSnapshot, runCompanyBuilderAiTask],
+    [
+      companyBuilderInput.businessDescription,
+      persistCompanyBuilderSnapshot,
+      runCompanyBuilderAiTask,
+    ],
   );
   const clearDeletedAgentUiState = useCallback((agentId: string) => {
     setSelectedChatAgentId((current) => (current === agentId ? null : current));
@@ -1809,13 +2066,18 @@ export function OfficeScreen({
     });
   }, []);
   const handleCreateCompanyFromPlan = useCallback(
-    async (params: { input: CompanyBuilderInput; plan: CompanyBuilderPlan }) => {
+    async (params: {
+      input: CompanyBuilderInput;
+      plan: CompanyBuilderPlan;
+    }) => {
       if (status !== "connected") {
         const message = "Connect to a runtime before creating the company.";
         setCompanyBuilderError(message);
         throw new Error(message);
       }
-      const existingAgentIds = stateRef.current.agents.map((entry) => entry.agentId);
+      const existingAgentIds = stateRef.current.agents.map(
+        (entry) => entry.agentId,
+      );
       const shouldSkipWorkspaceCleanupError = (error: unknown) => {
         const message = error instanceof Error ? error.message : String(error);
         return (
@@ -1827,7 +2089,9 @@ export function OfficeScreen({
       };
       const logDeleteError = (message: string, error: unknown) => {
         if (
-          message.startsWith("Failed to move agent workspace/state into trash.") &&
+          message.startsWith(
+            "Failed to move agent workspace/state into trash.",
+          ) &&
           shouldSkipWorkspaceCleanupError(error)
         ) {
           return;
@@ -1893,7 +2157,9 @@ export function OfficeScreen({
           loadAgents: () => loadAgents({ forceSettings: true }),
           findAgentById: (agentId) => {
             const liveAgent =
-              stateRef.current.agents.find((entry) => entry.agentId === agentId) ?? null;
+              stateRef.current.agents.find(
+                (entry) => entry.agentId === agentId,
+              ) ?? null;
             if (!liveAgent?.sessionKey) return null;
             return {
               agentId: liveAgent.agentId,
@@ -1924,7 +2190,9 @@ export function OfficeScreen({
         setCompanyBuilderOpen(false);
       } catch (error) {
         const message =
-          error instanceof Error ? error.message : "Failed to create the company.";
+          error instanceof Error
+            ? error.message
+            : "Failed to create the company.";
         setCompanyBuilderError(message);
         throw error;
       } finally {
@@ -1944,17 +2212,19 @@ export function OfficeScreen({
   );
   const createAgentStatusLine = useMemo(() => {
     if (!createAgentBlock) return null;
-    if (createAgentBlock.phase === "queued") {
-      return "Waiting for active runs to finish before creating the new agent.";
-    }
-    return `Creating ${createAgentBlock.agentName}.`;
+    return formatResearcherMutationStatus(
+      "create",
+      createAgentBlock.phase,
+      createAgentBlock.agentName,
+    );
   }, [createAgentBlock]);
   const deleteAgentStatusLine = useMemo(() => {
     if (!deleteAgentBlock) return null;
-    if (deleteAgentBlock.phase === "queued") {
-      return `Waiting for active runs to finish before deleting ${deleteAgentBlock.agentName}.`;
-    }
-    return `Deleting ${deleteAgentBlock.agentName}.`;
+    return formatResearcherMutationStatus(
+      "delete",
+      deleteAgentBlock.phase,
+      deleteAgentBlock.agentName,
+    );
   }, [deleteAgentBlock]);
   const handleCreateAgentFromIdentity = useCallback(
     async (identity: AgentIdentityValues) => {
@@ -2072,7 +2342,9 @@ export function OfficeScreen({
           files,
         });
         const currentAgent =
-          stateRef.current.agents.find((entry) => entry.agentId === params.agentId) ?? null;
+          stateRef.current.agents.find(
+            (entry) => entry.agentId === params.agentId,
+          ) ?? null;
         const nextName = params.draft.identity.name.trim();
         const currentName = currentAgent?.name.trim() ?? "";
         if (nextName && nextName !== currentName) {
@@ -2082,7 +2354,9 @@ export function OfficeScreen({
             name: nextName,
           });
           if (!renamed) {
-            throw new Error("Saved the wizard files, but could not rename the live agent.");
+            throw new Error(
+              "Saved the wizard files, but could not rename the live agent.",
+            );
           }
         }
         handleAvatarProfileSave(params.agentId, params.profile);
@@ -2092,7 +2366,9 @@ export function OfficeScreen({
         openAgentEditor(params.agentId, "IDENTITY.md");
       } catch (error) {
         const message =
-          error instanceof Error ? error.message : "Failed to finish creating the agent.";
+          error instanceof Error
+            ? error.message
+            : "Failed to finish creating the agent.";
         setCreateAgentModalError(message);
       } finally {
         setCreateAgentBusy(false);
@@ -2116,7 +2392,8 @@ export function OfficeScreen({
       );
       if (decision.kind === "deny") {
         setError(
-          decision.message ?? resolveOfficeMutationGuardMessage(decision.guardReason),
+          decision.message ??
+            resolveOfficeMutationGuardMessage(decision.guardReason),
         );
         return;
       }
@@ -2384,18 +2661,19 @@ export function OfficeScreen({
   const refreshRecentTransportSessionHistory = useCallback(
     (event: EventFrame) => {
       if (event.event !== "health") return;
-      const payload =
-        event.payload as
-          | {
-              agents?: Array<{
-                agentId?: unknown;
-                sessions?: {
-                  recent?: Array<{ key?: unknown; updatedAt?: unknown }>;
-                };
-              }>;
-            }
-          | undefined;
-      const gatewayAgents = Array.isArray(payload?.agents) ? payload.agents : [];
+      const payload = event.payload as
+        | {
+            agents?: Array<{
+              agentId?: unknown;
+              sessions?: {
+                recent?: Array<{ key?: unknown; updatedAt?: unknown }>;
+              };
+            }>;
+          }
+        | undefined;
+      const gatewayAgents = Array.isArray(payload?.agents)
+        ? payload.agents
+        : [];
       if (gatewayAgents.length === 0) return;
       for (const gatewayAgent of gatewayAgents) {
         const agentId =
@@ -2445,7 +2723,10 @@ export function OfficeScreen({
 
   // Load each agent's saved conversation once per connection, as the agents
   // page does, so a reload shows earlier messages instead of an empty chat.
-  const officeBootstrapHistoryRef = useRef<{ epoch: number; agentIds: Set<string> }>({
+  const officeBootstrapHistoryRef = useRef<{
+    epoch: number;
+    agentIds: Set<string>;
+  }>({
     epoch: -1,
     agentIds: new Set(),
   });
@@ -2839,7 +3120,10 @@ export function OfficeScreen({
   }, [chatOpen, selectedChatAgentId, state.agents]);
 
   const remoteChatAgentIds = useMemo(
-    () => (remoteOfficeSnapshot?.agents ?? []).map((agent) => `remote:${agent.agentId}`),
+    () =>
+      (remoteOfficeSnapshot?.agents ?? []).map(
+        (agent) => `remote:${agent.agentId}`,
+      ),
     [remoteOfficeSnapshot],
   );
 
@@ -2864,21 +3148,24 @@ export function OfficeScreen({
     : null;
   const selectedLocalChatAgentId = focusedChatAgent?.agentId ?? null;
   const agentEditorAgent = agentEditorAgentId
-    ? (state.agents.find((agent) => agent.agentId === agentEditorAgentId) ?? null)
+    ? (state.agents.find((agent) => agent.agentId === agentEditorAgentId) ??
+      null)
     : null;
   const mainAgent =
     state.agents.find((agent) => agent.agentId === MAIN_AGENT_ID) ?? null;
 
   useEffect(() => {
     if (!selectedChatAgentId) return;
-    if (state.agents.some((agent) => agent.agentId === selectedChatAgentId)) return;
+    if (state.agents.some((agent) => agent.agentId === selectedChatAgentId))
+      return;
     if (remoteChatAgentIds.includes(selectedChatAgentId)) return;
     setSelectedChatAgentId(null);
   }, [remoteChatAgentIds, selectedChatAgentId, state.agents]);
 
   useEffect(() => {
     if (!agentEditorAgentId) return;
-    if (state.agents.some((agent) => agent.agentId === agentEditorAgentId)) return;
+    if (state.agents.some((agent) => agent.agentId === agentEditorAgentId))
+      return;
     setAgentEditorAgentId(null);
   }, [agentEditorAgentId, state.agents]);
 
@@ -2954,6 +3241,18 @@ export function OfficeScreen({
     }, OFFICE_ANIMATION_CLOCK_MS);
     return () => window.clearInterval(intervalId);
   }, []);
+  const officeAgentIdsKey = useMemo(
+    () =>
+      state.agents
+        .map((agent) => agent.agentId)
+        .sort()
+        .join("|"),
+    [state.agents],
+  );
+  const stableOfficeAgentIds = useMemo(
+    () => (officeAgentIdsKey ? officeAgentIdsKey.split("|") : []),
+    [officeAgentIdsKey],
+  );
   const officeAnimationState = useMemo(() => {
     const base = buildOfficeAnimationState({
       state: officeTriggerState,
@@ -3007,27 +3306,76 @@ export function OfficeScreen({
     manualGymUntilByAgentId,
     pendingStandupRequest,
     phoneBoothHoldByAgentId,
-    phoneCallByAgentId,
     qaHoldByAgentId,
     smsBoothHoldByAgentId,
     skillGymHoldByAgentId,
-    textMessageByAgentId,
     workingUntilByAgentId,
   } = officeAnimationState;
-  const immediateGymHoldByAgentId = useMemo(
-    () => ({
-      ...marketplaceGymHoldByAgentId,
-      ...skillGymHoldByAgentId,
+  const phoneCallSnapshotJson = JSON.stringify(
+    stableOfficeAgentIds.flatMap((agentId) => {
+      const request = officeTriggerState.phoneCallByAgentId[agentId];
+      return request ? [[agentId, request]] : [];
     }),
+  );
+  const phoneCallByAgentId = useMemo<Record<string, OfficePhoneCallRequest>>(
+    () =>
+      Object.fromEntries(
+        JSON.parse(phoneCallSnapshotJson) as Array<
+          [string, OfficePhoneCallRequest]
+        >,
+      ),
+    [phoneCallSnapshotJson],
+  );
+  const textMessageSnapshotJson = JSON.stringify(
+    stableOfficeAgentIds.flatMap((agentId) => {
+      const request = officeTriggerState.textMessageByAgentId[agentId];
+      return request ? [[agentId, request]] : [];
+    }),
+  );
+  const textMessageByAgentId = useMemo<
+    Record<string, OfficeTextMessageRequest>
+  >(
+    () =>
+      Object.fromEntries(
+        JSON.parse(textMessageSnapshotJson) as Array<
+          [string, OfficeTextMessageRequest]
+        >,
+      ),
+    [textMessageSnapshotJson],
+  );
+  const immediateGymHoldAgentIdsKey = useMemo(
+    () =>
+      [
+        ...new Set([
+          ...Object.entries(marketplaceGymHoldByAgentId)
+            .filter(([, held]) => held)
+            .map(([agentId]) => agentId),
+          ...Object.entries(skillGymHoldByAgentId)
+            .filter(([, held]) => held)
+            .map(([agentId]) => agentId),
+        ]),
+      ]
+        .sort()
+        .join("|"),
     [marketplaceGymHoldByAgentId, skillGymHoldByAgentId],
+  );
+  const immediateGymHoldByAgentId = useMemo<Record<string, boolean>>(
+    () =>
+      Object.fromEntries(
+        immediateGymHoldAgentIdsKey
+          ? immediateGymHoldAgentIdsKey
+              .split("|")
+              .map((agentId) => [agentId, true])
+          : [],
+      ),
+    [immediateGymHoldAgentIdsKey],
   );
 
   useEffect(() => {
     const now = Date.now();
     setGymCooldownUntilByAgentId((previous) => {
       const next: Record<string, number> = {};
-      for (const agent of state.agents) {
-        const agentId = agent.agentId;
+      for (const agentId of stableOfficeAgentIds) {
         const immediateHeld = Boolean(immediateGymHoldByAgentId[agentId]);
         const wasImmediateHeld =
           prevImmediateGymHoldRef.current[agentId] ?? false;
@@ -3047,9 +3395,9 @@ export function OfficeScreen({
         }
       }
       prevImmediateGymHoldRef.current = Object.fromEntries(
-        state.agents.map((agent) => [
-          agent.agentId,
-          Boolean(immediateGymHoldByAgentId[agent.agentId]),
+        stableOfficeAgentIds.map((agentId) => [
+          agentId,
+          Boolean(immediateGymHoldByAgentId[agentId]),
         ]),
       );
       const prevKeys = Object.keys(previous);
@@ -3062,7 +3410,7 @@ export function OfficeScreen({
       }
       return next;
     });
-  }, [immediateGymHoldByAgentId, state.agents]);
+  }, [immediateGymHoldByAgentId, stableOfficeAgentIds]);
 
   const activeGithubReviewAgentId = useMemo(
     () =>
@@ -3099,21 +3447,29 @@ export function OfficeScreen({
       Object.values(phoneCallByAgentId).map((request) => request.key),
     );
     promptedPhoneCallKeysRef.current = new Set(
-      [...promptedPhoneCallKeysRef.current].filter((key) => activeKeys.has(key)),
+      [...promptedPhoneCallKeysRef.current].filter((key) =>
+        activeKeys.has(key),
+      ),
     );
     preparedPhoneCallKeysRef.current = new Set(
-      [...preparedPhoneCallKeysRef.current].filter((key) => activeKeys.has(key)),
+      [...preparedPhoneCallKeysRef.current].filter((key) =>
+        activeKeys.has(key),
+      ),
     );
     spokenPhoneCallKeysRef.current = new Set(
       [...spokenPhoneCallKeysRef.current].filter((key) => activeKeys.has(key)),
     );
     setPreparedPhoneCallsByAgentId((previous) => {
       const next = Object.fromEntries(
-        Object.entries(previous).filter(([, entry]) => activeKeys.has(entry.requestKey)),
+        Object.entries(previous).filter(([, entry]) =>
+          activeKeys.has(entry.requestKey),
+        ),
       );
       if (
         Object.keys(previous).length === Object.keys(next).length &&
-        Object.keys(previous).every((agentId) => previous[agentId] === next[agentId])
+        Object.keys(previous).every(
+          (agentId) => previous[agentId] === next[agentId],
+        )
       ) {
         return previous;
       }
@@ -3125,7 +3481,10 @@ export function OfficeScreen({
     const requests = Object.entries(phoneCallByAgentId);
     if (requests.length === 0) return;
 
-    const appendPromptForAgent = (agentId: string, request: OfficePhoneCallRequest) => {
+    const appendPromptForAgent = (
+      agentId: string,
+      request: OfficePhoneCallRequest,
+    ) => {
       const agent = state.agents.find((entry) => entry.agentId === agentId);
       if (!agent) return;
       promptedPhoneCallKeysRef.current.add(request.key);
@@ -3158,7 +3517,10 @@ export function OfficeScreen({
         });
     };
 
-    const prepareScenarioForAgent = (agentId: string, request: OfficePhoneCallRequest) => {
+    const prepareScenarioForAgent = (
+      agentId: string,
+      request: OfficePhoneCallRequest,
+    ) => {
       preparedPhoneCallKeysRef.current.add(request.key);
       void fetch("/api/office/call", {
         method: "POST",
@@ -3212,14 +3574,23 @@ export function OfficeScreen({
         if (!phoneBoothHoldByAgentId[agent.agentId]) return false;
         const prepared = preparedPhoneCallsByAgentId[agent.agentId];
         const request = phoneCallByAgentId[agent.agentId];
-        return Boolean(prepared && request && prepared.requestKey === request.key);
+        return Boolean(
+          prepared && request && prepared.requestKey === request.key,
+        );
       })?.agentId ?? null,
-    [phoneBoothHoldByAgentId, phoneCallByAgentId, preparedPhoneCallsByAgentId, state.agents],
+    [
+      phoneBoothHoldByAgentId,
+      phoneCallByAgentId,
+      preparedPhoneCallsByAgentId,
+      state.agents,
+    ],
   );
 
   const activePhoneCallScenario = useMemo(() => {
     if (!activePhoneBoothAgentId) return null;
-    return preparedPhoneCallsByAgentId[activePhoneBoothAgentId]?.scenario ?? null;
+    return (
+      preparedPhoneCallsByAgentId[activePhoneBoothAgentId]?.scenario ?? null
+    );
   }, [activePhoneBoothAgentId, preparedPhoneCallsByAgentId]);
 
   const handlePhoneCallSpeak = useCallback(
@@ -3243,7 +3614,9 @@ export function OfficeScreen({
         dispatch({
           type: "appendOutput",
           agentId,
-          line: buildPhoneCallOutputLine(`Call with ${request.callee} finished.`),
+          line: buildPhoneCallOutputLine(
+            `Call with ${request.callee} finished.`,
+          ),
         });
       }
       setOfficeTriggerState((previous) =>
@@ -3262,18 +3635,26 @@ export function OfficeScreen({
       Object.values(textMessageByAgentId).map((request) => request.key),
     );
     promptedTextMessageKeysRef.current = new Set(
-      [...promptedTextMessageKeysRef.current].filter((key) => activeKeys.has(key)),
+      [...promptedTextMessageKeysRef.current].filter((key) =>
+        activeKeys.has(key),
+      ),
     );
     preparedTextMessageKeysRef.current = new Set(
-      [...preparedTextMessageKeysRef.current].filter((key) => activeKeys.has(key)),
+      [...preparedTextMessageKeysRef.current].filter((key) =>
+        activeKeys.has(key),
+      ),
     );
     setPreparedTextMessagesByAgentId((previous) => {
       const next = Object.fromEntries(
-        Object.entries(previous).filter(([, entry]) => activeKeys.has(entry.requestKey)),
+        Object.entries(previous).filter(([, entry]) =>
+          activeKeys.has(entry.requestKey),
+        ),
       );
       if (
         Object.keys(previous).length === Object.keys(next).length &&
-        Object.keys(previous).every((agentId) => previous[agentId] === next[agentId])
+        Object.keys(previous).every(
+          (agentId) => previous[agentId] === next[agentId],
+        )
       ) {
         return previous;
       }
@@ -3285,7 +3666,10 @@ export function OfficeScreen({
     const requests = Object.entries(textMessageByAgentId);
     if (requests.length === 0) return;
 
-    const appendPromptForAgent = (agentId: string, request: OfficeTextMessageRequest) => {
+    const appendPromptForAgent = (
+      agentId: string,
+      request: OfficeTextMessageRequest,
+    ) => {
       const agent = state.agents.find((entry) => entry.agentId === agentId);
       if (!agent) return;
       promptedTextMessageKeysRef.current.add(request.key);
@@ -3318,7 +3702,10 @@ export function OfficeScreen({
         });
     };
 
-    const prepareScenarioForAgent = (agentId: string, request: OfficeTextMessageRequest) => {
+    const prepareScenarioForAgent = (
+      agentId: string,
+      request: OfficeTextMessageRequest,
+    ) => {
       preparedTextMessageKeysRef.current.add(request.key);
       void fetch("/api/office/text", {
         method: "POST",
@@ -3372,14 +3759,23 @@ export function OfficeScreen({
         if (!smsBoothHoldByAgentId[agent.agentId]) return false;
         const prepared = preparedTextMessagesByAgentId[agent.agentId];
         const request = textMessageByAgentId[agent.agentId];
-        return Boolean(prepared && request && prepared.requestKey === request.key);
+        return Boolean(
+          prepared && request && prepared.requestKey === request.key,
+        );
       })?.agentId ?? null,
-    [preparedTextMessagesByAgentId, smsBoothHoldByAgentId, state.agents, textMessageByAgentId],
+    [
+      preparedTextMessagesByAgentId,
+      smsBoothHoldByAgentId,
+      state.agents,
+      textMessageByAgentId,
+    ],
   );
 
   const activeTextMessageScenario = useMemo(() => {
     if (!activeSmsBoothAgentId) return null;
-    return preparedTextMessagesByAgentId[activeSmsBoothAgentId]?.scenario ?? null;
+    return (
+      preparedTextMessagesByAgentId[activeSmsBoothAgentId]?.scenario ?? null
+    );
   }, [activeSmsBoothAgentId, preparedTextMessagesByAgentId]);
 
   const handleTextMessageComplete = useCallback(
@@ -3394,7 +3790,9 @@ export function OfficeScreen({
         dispatch({
           type: "appendOutput",
           agentId,
-          line: buildTextMessageOutputLine(`Message to ${request.recipient} sent.`),
+          line: buildTextMessageOutputLine(
+            `Message to ${request.recipient} sent.`,
+          ),
         });
       }
       setOfficeTriggerState((previous) =>
@@ -3434,6 +3832,17 @@ export function OfficeScreen({
       focusChatTarget(agentId);
     },
     [focusChatTarget],
+  );
+  const handlePrepareResearchRequest = useCallback(
+    (agentId: string, request: string) => {
+      dispatch({
+        type: "updateAgent",
+        agentId,
+        patch: { draft: request },
+      });
+      handleOpenAgentChat(agentId);
+    },
+    [dispatch, handleOpenAgentChat],
   );
   const updateRemoteChatSession = useCallback(
     (
@@ -3484,7 +3893,8 @@ export function OfficeScreen({
       }));
       try {
         const deliveryMode =
-          (remoteChatByAgentId[agentId]?.mode ?? EMPTY_REMOTE_CHAT_SESSION.mode) === "interval"
+          (remoteChatByAgentId[agentId]?.mode ??
+            EMPTY_REMOTE_CHAT_SESSION.mode) === "interval"
             ? "interval"
             : "direct";
         const response = await fetch("/api/office/remote-message", {
@@ -3503,10 +3913,14 @@ export function OfficeScreen({
           assistantText?: string | null;
         };
         if (!response.ok) {
-          throw new Error(payload.error || "Failed to deliver the remote office message.");
+          throw new Error(
+            payload.error || "Failed to deliver the remote office message.",
+          );
         }
         const assistantText =
-          typeof payload.assistantText === "string" ? payload.assistantText.trim() : "";
+          typeof payload.assistantText === "string"
+            ? payload.assistantText.trim()
+            : "";
         updateRemoteChatSession(agentId, (session) => ({
           ...session,
           sending: false,
@@ -3570,7 +3984,8 @@ export function OfficeScreen({
       const remoteAgentId = isRemoteOfficeAgentId(agentId)
         ? agentId.slice("remote:".length)
         : agentId;
-      const sessionSnapshot = remoteChatByAgentId[agentId] ?? EMPTY_REMOTE_CHAT_SESSION;
+      const sessionSnapshot =
+        remoteChatByAgentId[agentId] ?? EMPTY_REMOTE_CHAT_SESSION;
       const sentAt = Date.now();
       updateRemoteChatSession(agentId, (session) => ({
         ...session,
@@ -3589,9 +4004,7 @@ export function OfficeScreen({
         ],
       }));
       try {
-        const historyContext = (
-          sessionSnapshot.messages ?? []
-        )
+        const historyContext = (sessionSnapshot.messages ?? [])
           .slice(-6)
           .map((entry) => `${entry.role}: ${entry.text}`)
           .join("\n");
@@ -3603,7 +4016,10 @@ export function OfficeScreen({
           body: JSON.stringify({
             agentId: remoteAgentId,
             task: trimmed,
-            context: sessionSnapshot.handoffContext.trim() || historyContext || undefined,
+            context:
+              sessionSnapshot.handoffContext.trim() ||
+              historyContext ||
+              undefined,
             deliverables:
               sessionSnapshot.handoffDeliverables
                 .split(",")
@@ -3613,7 +4029,10 @@ export function OfficeScreen({
                     .split(",")
                     .map((entry) => entry.trim())
                     .filter(Boolean)
-                : ["Acknowledge ownership", "Send the next checkpoint or blocking question"],
+                : [
+                    "Acknowledge ownership",
+                    "Send the next checkpoint or blocking question",
+                  ],
             acceptanceCriteria:
               sessionSnapshot.handoffAcceptance.trim() ||
               "Respond with an acknowledgement or the next concrete update.",
@@ -3621,7 +4040,9 @@ export function OfficeScreen({
         });
         const payload = (await response.json()) as { error?: string };
         if (!response.ok) {
-          throw new Error(payload.error || "Failed to deliver the remote handoff.");
+          throw new Error(
+            payload.error || "Failed to deliver the remote handoff.",
+          );
         }
         updateRemoteChatSession(agentId, (session) => ({
           ...session,
@@ -3639,7 +4060,9 @@ export function OfficeScreen({
         }));
       } catch (error) {
         const messageText =
-          error instanceof Error ? error.message : "Failed to deliver the remote handoff.";
+          error instanceof Error
+            ? error.message
+            : "Failed to deliver the remote handoff.";
         updateRemoteChatSession(agentId, (session) => ({
           ...session,
           handoffing: false,
@@ -3887,7 +4310,9 @@ export function OfficeScreen({
       }
       const transcript = result?.transcript?.trim() ?? "";
       if (!transcript) {
-        throw new Error("The transcription provider returned an empty transcript.");
+        throw new Error(
+          "The transcription provider returned an empty transcript.",
+        );
       }
       return transcript;
     },
@@ -3917,7 +4342,10 @@ export function OfficeScreen({
     stop: stopMainVoiceRecording,
     clearError: clearMainVoiceError,
   } = useVoiceRecorder({
-    enabled: officeRenderMode !== "lab" && status === "connected" && Boolean(mainAgent),
+    enabled:
+      officeRenderMode !== "lab" &&
+      status === "connected" &&
+      Boolean(mainAgent),
     onVoiceSend: async (payload) => {
       if (!mainAgent) {
         throw new Error("Main agent not found.");
@@ -3927,7 +4355,12 @@ export function OfficeScreen({
   });
 
   useFinalizedAssistantReplyListener(state.agents, ({ text }) => {
-    if (officeRenderMode === "lab" || !voiceRepliesLoaded || !voiceRepliesEnabled) return;
+    if (
+      officeRenderMode === "lab" ||
+      !voiceRepliesLoaded ||
+      !voiceRepliesEnabled
+    )
+      return;
     enqueueVoiceReply({
       text,
       provider: voiceRepliesPreference.provider,
@@ -4028,11 +4461,11 @@ export function OfficeScreen({
                     ? `qa-hold-${agent.agentId}`
                     : smsBoothHeld
                       ? `text-hold-${agent.agentId}`
-                    : phoneBoothHeld
-                      ? `call-hold-${agent.agentId}`
-                    : gymHeld
-                      ? `gym-hold-${agent.agentId}`
-                      : `desk-hold-${agent.agentId}`),
+                      : phoneBoothHeld
+                        ? `call-hold-${agent.agentId}`
+                        : gymHeld
+                          ? `gym-hold-${agent.agentId}`
+                          : `desk-hold-${agent.agentId}`),
               }
             : agent;
       const officeAgent = mapAgentToOffice(effectiveAgent);
@@ -4111,15 +4544,17 @@ export function OfficeScreen({
   const remoteOfficeAgents = useMemo(
     () =>
       (remoteOfficeSnapshot?.agents ?? []).map((agent) =>
-        mapRemotePresenceAgentToOffice(agent)
+        mapRemotePresenceAgentToOffice(agent),
       ),
-    [remoteOfficeSnapshot]
+    [remoteOfficeSnapshot],
   );
   const focusedRemoteChatTarget = selectedChatAgentId
-    ? (remoteOfficeAgents.find((agent) => agent.id === selectedChatAgentId) ?? null)
+    ? (remoteOfficeAgents.find((agent) => agent.id === selectedChatAgentId) ??
+      null)
     : null;
   const focusedRemoteChatState = focusedRemoteChatTarget
-    ? (remoteChatByAgentId[focusedRemoteChatTarget.id] ?? EMPTY_REMOTE_CHAT_SESSION)
+    ? (remoteChatByAgentId[focusedRemoteChatTarget.id] ??
+      EMPTY_REMOTE_CHAT_SESSION)
     : null;
   const allVisibleAgents = useMemo(
     () => [...officeAgents, ...remoteOfficeAgents],
@@ -4146,9 +4581,9 @@ export function OfficeScreen({
           ? `${remoteOfficeAgents.length} agents visible.`
           : remoteOfficeSourceKind === "hermes_gateway"
             ? "Connected to remote gateway. No agents visible yet."
-          : remoteOfficeTokenConfigured
-            ? "Connected. No agents visible yet."
-            : "No agents visible yet.";
+            : remoteOfficeTokenConfigured
+              ? "Connected. No agents visible yet."
+              : "No agents visible yet.";
   const remoteMessagingAvailable =
     remoteOfficeSourceKind === "hermes_gateway" &&
     remoteOfficeGatewayUrl.trim().length > 0;
@@ -4157,8 +4592,8 @@ export function OfficeScreen({
     : remoteOfficeSourceKind !== "hermes_gateway"
       ? "Remote messaging currently works only with the remote gateway source."
       : remoteOfficeGatewayUrl.trim().length === 0
-      ? "Remote messaging requires a remote gateway URL in office settings."
-      : "Remote messaging is unavailable until the remote gateway is configured.";
+        ? "Remote messaging requires a remote gateway URL in office settings."
+        : "Remote messaging is unavailable until the remote gateway is configured.";
   const normalizedHermesConsoleSearch = hermesConsoleSearch
     .trim()
     .toLowerCase();
@@ -4240,33 +4675,30 @@ export function OfficeScreen({
     window.URL.revokeObjectURL(url);
   }, [hermesConsoleExportJson]);
 
-  const monitorByAgentId = useMemo(
-    () => {
-      const nextCache = new Map<
-        string,
-        { agent: AgentState; monitor: OfficeDeskMonitor }
-      >();
-      const nextMonitorByAgentId: Record<string, OfficeDeskMonitor> = {};
+  const monitorByAgentId = useMemo(() => {
+    const nextCache = new Map<
+      string,
+      { agent: AgentState; monitor: OfficeDeskMonitor }
+    >();
+    const nextMonitorByAgentId: Record<string, OfficeDeskMonitor> = {};
 
-      for (const agent of state.agents) {
-        const cached = deskMonitorCacheRef.current.get(agent.agentId);
-        if (cached && cached.agent === agent) {
-          nextCache.set(agent.agentId, cached);
-          nextMonitorByAgentId[agent.agentId] = cached.monitor;
-          continue;
-        }
-
-        const monitor = buildOfficeDeskMonitor(agent);
-        const entry = { agent, monitor };
-        nextCache.set(agent.agentId, entry);
-        nextMonitorByAgentId[agent.agentId] = monitor;
+    for (const agent of state.agents) {
+      const cached = deskMonitorCacheRef.current.get(agent.agentId);
+      if (cached && cached.agent === agent) {
+        nextCache.set(agent.agentId, cached);
+        nextMonitorByAgentId[agent.agentId] = cached.monitor;
+        continue;
       }
 
-      deskMonitorCacheRef.current = nextCache;
-      return nextMonitorByAgentId;
-    },
-    [state.agents],
-  );
+      const monitor = buildOfficeDeskMonitor(agent);
+      const entry = { agent, monitor };
+      nextCache.set(agent.agentId, entry);
+      nextMonitorByAgentId[agent.agentId] = monitor;
+    }
+
+    deskMonitorCacheRef.current = nextCache;
+    return nextMonitorByAgentId;
+  }, [state.agents]);
   const githubSkill = useMemo<SkillStatusEntry | null>(
     () =>
       marketplace.skillsReport?.skills.find((skill) => {
@@ -4281,7 +4713,9 @@ export function OfficeScreen({
       marketplace.skillsReport?.skills.find((skill) => {
         const normalizedKey = skill.skillKey.trim().toLowerCase();
         const normalizedName = skill.name.trim().toLowerCase();
-        return normalizedKey === "soundhermes" || normalizedName === "soundhermes";
+        return (
+          normalizedKey === "soundhermes" || normalizedName === "soundhermes"
+        );
       }) ?? null,
     [marketplace.skillsReport],
   );
@@ -4290,12 +4724,17 @@ export function OfficeScreen({
       marketplace.skillsReport?.skills.find((skill) => {
         const normalizedKey = skill.skillKey.trim().toLowerCase();
         const normalizedName = skill.name.trim().toLowerCase();
-        return normalizedKey === "task-manager" || normalizedName === "task-manager";
+        return (
+          normalizedKey === "task-manager" || normalizedName === "task-manager"
+        );
       }) ?? null,
     [marketplace.skillsReport],
   );
   const taskManagerReady = useMemo(
-    () => (taskManagerSkill ? deriveSkillReadinessState(taskManagerSkill) === "ready" : false),
+    () =>
+      taskManagerSkill
+        ? deriveSkillReadinessState(taskManagerSkill) === "ready"
+        : false,
     [taskManagerSkill],
   );
   // Kanban is built into hermes-agent (`hermes kanban` + the dashboard board
@@ -4304,8 +4743,11 @@ export function OfficeScreen({
   const kanbanDeskEnabled =
     taskManagerReady || activeAdapterType === "hermes-agent";
   const soundhermesReady = useMemo(
-    () => (soundhermesSkill ? deriveSkillReadinessState(soundhermesSkill) === "ready" : false),
-    [soundhermesSkill]
+    () =>
+      soundhermesSkill
+        ? deriveSkillReadinessState(soundhermesSkill) === "ready"
+        : false,
+    [soundhermesSkill],
   );
 
   useEffect(() => {
@@ -4327,7 +4769,8 @@ export function OfficeScreen({
       }
 
       activeAgentIds.add(agent.agentId);
-      const handledKey = handledJukeboxRequestKeyByAgentIdRef.current[agent.agentId];
+      const handledKey =
+        handledJukeboxRequestKeyByAgentIdRef.current[agent.agentId];
       if (handledKey === request.requestKey) {
         continue;
       }
@@ -4344,7 +4787,8 @@ export function OfficeScreen({
       const timeoutId = window.setTimeout(() => {
         void executeBrowserJukeboxCommand(request.text).then((result) => {
           if (result.ok) {
-            handledJukeboxRequestKeyByAgentIdRef.current[agent.agentId] = request.requestKey;
+            handledJukeboxRequestKeyByAgentIdRef.current[agent.agentId] =
+              request.requestKey;
             setJukeboxOpen(true);
             dispatch({
               type: "appendOutput",
@@ -4370,7 +4814,9 @@ export function OfficeScreen({
               },
             });
           }
-          const latest = pendingJukeboxCommandTimeoutsRef.current.get(agent.agentId);
+          const latest = pendingJukeboxCommandTimeoutsRef.current.get(
+            agent.agentId,
+          );
           if (latest?.timeoutId === timeoutId) {
             pendingJukeboxCommandTimeoutsRef.current.delete(agent.agentId);
           }
@@ -4447,21 +4893,25 @@ export function OfficeScreen({
   // Defer mounting the heavy office renderers (Three.js / Phaser) until a
   // gateway connection exists, so users can pick 2D vs. 3D on the connect
   // screen before either pipeline loads.
-  const Office2DRenderer = officeRenderMode === "lab" ? ResearchLab2D : PixelOffice2D;
+  const Office2DRenderer =
+    officeRenderMode === "lab" ? ResearchLab2D : PixelOffice2D;
   const officeSceneReady = agentsLoaded || status === "connected";
 
   const showEmptyFleetBanner =
     status === "connected" && agentsLoaded && state.agents.length === 0;
   const emptyFleetMessage =
-    state.error?.trim() ||
-    "런타임에 연결했지만 연구원을 불러오지 못했습니다.";
+    state.error?.trim() || "런타임에 연결했지만 연구원을 불러오지 못했습니다.";
 
   return (
-    <main className="research-workspace lab-theme relative h-full w-full overflow-hidden" data-chat-open={chatOpen && !debugEnabled} data-panel-open={sidebarOpen}>
+    <div
+      className="research-workspace lab-theme relative h-full w-full overflow-hidden"
+      data-chat-open={chatOpen && !debugEnabled}
+      data-panel-open={sidebarOpen}
+    >
       {showGatewayLoadingOverlay ? (
         <div
           className="workspace-connection-overlay pointer-events-none absolute inset-0 z-40 flex items-center justify-center"
-          aria-label="Connecting to runtime"
+          aria-label="런타임 연결 중"
           role="status"
         >
           <div className="ui-card px-8 py-6">
@@ -4469,261 +4919,263 @@ export function OfficeScreen({
               size={28}
               trackWidth={76}
               label="런타임에 연결 중..."
-              labelClassName="text-amber-100/80"
+              labelClassName="workspace-loading-label"
             />
           </div>
         </div>
       ) : null}
       {showGatewayConnectOverlay ? (
-        // The overlay background is always dark, so its contents use the dark
-        // theme tokens even when the app theme is light.
         <div className="workspace-connection-overlay pointer-events-auto absolute inset-0 z-50 flex items-start justify-center overflow-y-auto px-4 py-10">
           <div className="workspace-connect-card mb-10 w-full max-w-[760px]">
             <GatewayConnectScreen
-              renderMode={officeRenderMode}
-              onRenderModeChange={handleOfficeRenderModeChange}
-              gatewayUrl={gatewayUrl}
-              token={token}
-              selectedAdapterType={selectedAdapterType}
-              activeAdapterType={activeAdapterType}
-              localGatewayDefaults={localGatewayDefaults}
               status={status}
               error={gatewayError}
-              onGatewayUrlChange={setGatewayUrl}
-              onTokenChange={setToken}
-              onAdapterTypeChange={setSelectedAdapterType}
-              onUseLocalDefaults={useLocalGatewayDefaults}
               onConnect={() => void connect()}
             />
           </div>
         </div>
       ) : null}
-      <section className="workspace-stage relative h-full min-h-0 min-w-0 overflow-hidden" aria-label="연구실 공간" inert={sidebarOpen} aria-hidden={sidebarOpen}>
+      <section
+        className="workspace-stage relative h-full min-h-0 min-w-0 overflow-hidden"
+        aria-label="연구실 공간"
+        inert={sidebarOpen}
+        aria-hidden={sidebarOpen}
+      >
         {!officeSceneReady ? (
-        <div
-          className="workspace-empty flex h-full w-full items-center justify-center"
-          aria-hidden
-        >
-          <p className="select-none font-mono text-xs tracking-[0.4em] text-amber-100/25">
-            REVELARE SECURITY LABS
-          </p>
-        </div>
+          <div
+            className="workspace-empty flex h-full w-full items-center justify-center"
+            aria-hidden
+          >
+            <p className="workspace-stage-loading-label">
+              REVELARE SECURITY LABS
+            </p>
+          </div>
         ) : officeRenderMode !== "3d" ? (
-        <Office2DRenderer
-          selectedAgentId={selectedChatAgentId}
-          agents={officeRenderMode === "lab" ? researchLabAgents : allVisibleAgents}
-          animationState={officeAnimationState}
-          streamingTextByAgentId={streamingTextByAgentId}
-          renderMode={officeRenderMode}
-          onRenderModeChange={handleOfficeRenderModeChange}
-          onAgentChatSelect={(agentId) => {
-            handleOpenAgentChat(agentId);
-          }}
-          onAddAgent={supportsCapability("config") ? handleOpenCreateAgentWizard : undefined}
-          onAgentEdit={(agentId) => {
-            openAgentEditor(agentId, "avatar");
-          }}
-          onAgentDelete={(agentId) => {
-            void handleDeleteAgent(agentId);
-          }}
-          onJukeboxInteract={() => {
-            setJukeboxOpen(true);
-          }}
-          onKanbanInteract={() => {
-            setKanbanInstallPromptOpen(true);
-          }}
-          officeTitle={officeTitle}
-          officeTitleLoaded={officeTitleLoaded}
-          onOfficeTitleChange={setOfficeTitle}
-          gatewayStatus={status}
-          gatewayUrl={gatewayUrl}
-          gatewayToken={token}
-          selectedAdapterType={selectedAdapterType}
-          activeAdapterType={activeAdapterType}
-          onGatewayDisconnect={disconnect}
-          onGatewayConnect={() => void connect()}
-          onGatewayUrlChange={setGatewayUrl}
-          onGatewayTokenChange={setToken}
-          onGatewayAdapterTypeChange={setSelectedAdapterType}
-          onOpenOnboarding={handleOpenOnboarding}
-          remoteOfficeEnabled={remoteOfficeEnabled}
-          remoteOfficeSourceKind={remoteOfficeSourceKind}
-          remoteOfficeLabel={remoteOfficeLabel}
-          remoteOfficePresenceUrl={remoteOfficePresenceUrl}
-          remoteOfficeGatewayUrl={remoteOfficeGatewayUrl}
-          remoteOfficeTokenConfigured={remoteOfficeTokenConfigured}
-          onRemoteOfficeEnabledChange={setRemoteOfficeEnabled}
-          onRemoteOfficeSourceKindChange={setRemoteOfficeSourceKind}
-          onRemoteOfficeLabelChange={setRemoteOfficeLabel}
-          onRemoteOfficePresenceUrlChange={setRemoteOfficePresenceUrl}
-          onRemoteOfficeGatewayUrlChange={setRemoteOfficeGatewayUrl}
-          onRemoteOfficeTokenChange={setRemoteOfficeToken}
-          voiceRepliesEnabled={voiceRepliesEnabled}
-          voiceRepliesVoiceId={voiceRepliesVoiceId}
-          voiceRepliesSpeed={voiceRepliesSpeed}
-          voiceRepliesLoaded={voiceRepliesLoaded}
-          onVoiceRepliesToggle={setVoiceRepliesEnabled}
-          onVoiceRepliesVoiceChange={setVoiceRepliesVoiceId}
-          onVoiceRepliesSpeedChange={setVoiceRepliesSpeed}
-          onVoiceRepliesPreview={(voiceId, voiceName) => {
-            void previewVoiceReply({
-              text: `Hi, how can I help you? My name is ${voiceName}.`,
-              provider: voiceRepliesPreference.provider,
-              voiceId,
-              speed: voiceRepliesSpeed,
-            });
-          }}
-        />
+          <Office2DRenderer
+            selectedAgentId={selectedChatAgentId}
+            agents={
+              officeRenderMode === "lab" ? researchLabAgents : allVisibleAgents
+            }
+            animationState={officeAnimationState}
+            streamingTextByAgentId={streamingTextByAgentId}
+            renderMode={officeRenderMode}
+            onRenderModeChange={handleOfficeRenderModeChange}
+            onAgentChatSelect={(agentId) => {
+              handleOpenAgentChat(agentId);
+            }}
+            onAddAgent={
+              supportsCapability("config")
+                ? handleOpenCreateAgentWizard
+                : undefined
+            }
+            onAgentEdit={(agentId) => {
+              openAgentEditor(agentId, "avatar");
+            }}
+            onAgentDelete={(agentId) => {
+              void handleDeleteAgent(agentId);
+            }}
+            onJukeboxInteract={() => {
+              setJukeboxOpen(true);
+            }}
+            onKanbanInteract={() => {
+              setKanbanInstallPromptOpen(true);
+            }}
+            officeTitle={officeTitle}
+            officeTitleLoaded={officeTitleLoaded}
+            onOfficeTitleChange={setOfficeTitle}
+            gatewayStatus={status}
+            gatewayUrl={gatewayUrl}
+            gatewayToken={token}
+            selectedAdapterType={selectedAdapterType}
+            activeAdapterType={activeAdapterType}
+            onGatewayDisconnect={disconnect}
+            onGatewayConnect={() => void connect()}
+            onGatewayUrlChange={setGatewayUrl}
+            onGatewayTokenChange={setToken}
+            onGatewayAdapterTypeChange={setSelectedAdapterType}
+            onOpenOnboarding={handleOpenOnboarding}
+            remoteOfficeEnabled={remoteOfficeEnabled}
+            remoteOfficeSourceKind={remoteOfficeSourceKind}
+            remoteOfficeLabel={remoteOfficeLabel}
+            remoteOfficePresenceUrl={remoteOfficePresenceUrl}
+            remoteOfficeGatewayUrl={remoteOfficeGatewayUrl}
+            remoteOfficeTokenConfigured={remoteOfficeTokenConfigured}
+            onRemoteOfficeEnabledChange={setRemoteOfficeEnabled}
+            onRemoteOfficeSourceKindChange={setRemoteOfficeSourceKind}
+            onRemoteOfficeLabelChange={setRemoteOfficeLabel}
+            onRemoteOfficePresenceUrlChange={setRemoteOfficePresenceUrl}
+            onRemoteOfficeGatewayUrlChange={setRemoteOfficeGatewayUrl}
+            onRemoteOfficeTokenChange={setRemoteOfficeToken}
+            voiceRepliesEnabled={voiceRepliesEnabled}
+            voiceRepliesVoiceId={voiceRepliesVoiceId}
+            voiceRepliesSpeed={voiceRepliesSpeed}
+            voiceRepliesLoaded={voiceRepliesLoaded}
+            onVoiceRepliesToggle={setVoiceRepliesEnabled}
+            onVoiceRepliesVoiceChange={setVoiceRepliesVoiceId}
+            onVoiceRepliesSpeedChange={setVoiceRepliesSpeed}
+            onVoiceRepliesPreview={(voiceId, voiceName) => {
+              void previewVoiceReply({
+                text: `Hi, how can I help you? My name is ${voiceName}.`,
+                provider: voiceRepliesPreference.provider,
+                voiceId,
+                speed: voiceRepliesSpeed,
+              });
+            }}
+          />
         ) : (
-        <RetroOffice3D
-          chatPanelOpen={chatOpen}
-          agents={allVisibleAgents}
-          storageNamespace={activeFloor.id}
-          layoutPreset="office"
-          officeCenterSignal={officeCameraCenterSignal}
-          animationState={officeAnimationState}
-          deskAssignmentByDeskUid={deskAssignmentByDeskUid}
-          githubReviewAgentId={githubReviewAgentId}
-          qaTestingAgentId={qaTestingAgentId}
-          phoneBoothAgentId={activePhoneBoothAgentId}
-          phoneCallScenario={activePhoneCallScenario}
-          smsBoothAgentId={activeSmsBoothAgentId}
-          textMessageScenario={activeTextMessageScenario}
-          monitorAgentId={monitorAgentId}
-          monitorByAgentId={monitorByAgentId}
-          githubSkill={githubSkill}
-          taskManagerEnabled={kanbanDeskEnabled}
-          soundhermesEnabled={soundhermesReady}
-          officeTitle={officeTitle}
-          officeTitleLoaded={officeTitleLoaded}
-          remoteOfficeEnabled={remoteOfficeEnabled}
-          remoteOfficeSourceKind={remoteOfficeSourceKind}
-          remoteOfficeLabel={remoteOfficeLabel}
-          remoteOfficePresenceUrl={remoteOfficePresenceUrl}
-          remoteOfficeGatewayUrl={remoteOfficeGatewayUrl}
-          remoteOfficeStatusText={remoteOfficeStatusText}
-          remoteLayoutSnapshot={remoteOfficeLayoutSnapshot}
-          remoteOfficeTokenConfigured={remoteOfficeTokenConfigured}
-          voiceRepliesEnabled={voiceRepliesEnabled}
-          voiceRepliesVoiceId={voiceRepliesVoiceId}
-          voiceRepliesSpeed={voiceRepliesSpeed}
-          voiceRepliesLoaded={voiceRepliesLoaded}
-          onOfficeTitleChange={setOfficeTitle}
-          onRemoteOfficeEnabledChange={setRemoteOfficeEnabled}
-          onRemoteOfficeSourceKindChange={setRemoteOfficeSourceKind}
-          onRemoteOfficeLabelChange={setRemoteOfficeLabel}
-          onRemoteOfficePresenceUrlChange={setRemoteOfficePresenceUrl}
-          onRemoteOfficeGatewayUrlChange={setRemoteOfficeGatewayUrl}
-          onRemoteOfficeTokenChange={setRemoteOfficeToken}
-          onVoiceRepliesToggle={setVoiceRepliesEnabled}
-          onVoiceRepliesVoiceChange={setVoiceRepliesVoiceId}
-          onVoiceRepliesSpeedChange={setVoiceRepliesSpeed}
-          onVoiceRepliesPreview={(voiceId, voiceName) => {
-            void previewVoiceReply({
-              text: `Hi, how can I help you? My name is ${voiceName}.`,
-              provider: voiceRepliesPreference.provider,
-              voiceId,
-              speed: voiceRepliesSpeed,
-            });
-          }}
-          atmAnalytics={{
-            client,
-            status,
-            agents: state.agents,
-            gatewayUrl,
-            settingsCoordinator,
-          }}
-          gatewayUrl={gatewayUrl}
-          gatewayToken={token}
-          selectedAdapterType={selectedAdapterType}
-          activeAdapterType={activeAdapterType}
-          onGatewayDisconnect={disconnect}
-          onGatewayConnect={() => void connect()}
-          onGatewayUrlChange={setGatewayUrl}
-          onGatewayTokenChange={setToken}
-          onGatewayAdapterTypeChange={setSelectedAdapterType}
-          onOpenOnboarding={handleOpenOnboarding}
-          renderMode={officeRenderMode}
-          onRenderModeChange={handleOfficeRenderModeChange}
-          feedEvents={feedEvents}
-          gatewayStatus={status}
-          runCountByAgentId={runCountByAgentId}
-          lastSeenByAgentId={lastSeenByAgentId}
-          streamingTextByAgentId={streamingTextByAgentId}
-          standupMeeting={standupController.meeting}
-          standupAutoOpenBoard={standupController.openBoardByDefault}
-          onStandupArrivalsChange={(arrivedAgentIds) => {
-            void standupController.reportArrivals(arrivedAgentIds);
-          }}
-          onStandupStartRequested={() => {
-            if (
-              !standupController.meeting ||
-              standupController.meeting.phase === "complete"
-            ) {
-              void standupController.startMeeting("manual");
+          <RetroOffice3D
+            chatPanelOpen={chatOpen}
+            agents={allVisibleAgents}
+            storageNamespace={activeFloor.id}
+            layoutPreset="office"
+            officeCenterSignal={officeCameraCenterSignal}
+            animationState={officeAnimationState}
+            deskAssignmentByDeskUid={deskAssignmentByDeskUid}
+            githubReviewAgentId={githubReviewAgentId}
+            qaTestingAgentId={qaTestingAgentId}
+            phoneBoothAgentId={activePhoneBoothAgentId}
+            phoneCallScenario={activePhoneCallScenario}
+            smsBoothAgentId={activeSmsBoothAgentId}
+            textMessageScenario={activeTextMessageScenario}
+            monitorAgentId={monitorAgentId}
+            monitorByAgentId={monitorByAgentId}
+            githubSkill={githubSkill}
+            taskManagerEnabled={kanbanDeskEnabled}
+            soundhermesEnabled={soundhermesReady}
+            officeTitle={officeTitle}
+            officeTitleLoaded={officeTitleLoaded}
+            remoteOfficeEnabled={remoteOfficeEnabled}
+            remoteOfficeSourceKind={remoteOfficeSourceKind}
+            remoteOfficeLabel={remoteOfficeLabel}
+            remoteOfficePresenceUrl={remoteOfficePresenceUrl}
+            remoteOfficeGatewayUrl={remoteOfficeGatewayUrl}
+            remoteOfficeStatusText={remoteOfficeStatusText}
+            remoteLayoutSnapshot={remoteOfficeLayoutSnapshot}
+            remoteOfficeTokenConfigured={remoteOfficeTokenConfigured}
+            voiceRepliesEnabled={voiceRepliesEnabled}
+            voiceRepliesVoiceId={voiceRepliesVoiceId}
+            voiceRepliesSpeed={voiceRepliesSpeed}
+            voiceRepliesLoaded={voiceRepliesLoaded}
+            onOfficeTitleChange={setOfficeTitle}
+            onRemoteOfficeEnabledChange={setRemoteOfficeEnabled}
+            onRemoteOfficeSourceKindChange={setRemoteOfficeSourceKind}
+            onRemoteOfficeLabelChange={setRemoteOfficeLabel}
+            onRemoteOfficePresenceUrlChange={setRemoteOfficePresenceUrl}
+            onRemoteOfficeGatewayUrlChange={setRemoteOfficeGatewayUrl}
+            onRemoteOfficeTokenChange={setRemoteOfficeToken}
+            onVoiceRepliesToggle={setVoiceRepliesEnabled}
+            onVoiceRepliesVoiceChange={setVoiceRepliesVoiceId}
+            onVoiceRepliesSpeedChange={setVoiceRepliesSpeed}
+            onVoiceRepliesPreview={(voiceId, voiceName) => {
+              void previewVoiceReply({
+                text: `Hi, how can I help you? My name is ${voiceName}.`,
+                provider: voiceRepliesPreference.provider,
+                voiceId,
+                speed: voiceRepliesSpeed,
+              });
+            }}
+            atmAnalytics={{
+              client,
+              status,
+              agents: state.agents,
+              gatewayUrl,
+              settingsCoordinator,
+            }}
+            gatewayUrl={gatewayUrl}
+            gatewayToken={token}
+            selectedAdapterType={selectedAdapterType}
+            activeAdapterType={activeAdapterType}
+            onGatewayDisconnect={disconnect}
+            onGatewayConnect={() => void connect()}
+            onGatewayUrlChange={setGatewayUrl}
+            onGatewayTokenChange={setToken}
+            onGatewayAdapterTypeChange={setSelectedAdapterType}
+            onOpenOnboarding={handleOpenOnboarding}
+            renderMode={officeRenderMode}
+            onRenderModeChange={handleOfficeRenderModeChange}
+            feedEvents={feedEvents}
+            gatewayStatus={status}
+            runCountByAgentId={runCountByAgentId}
+            lastSeenByAgentId={lastSeenByAgentId}
+            streamingTextByAgentId={streamingTextByAgentId}
+            standupMeeting={standupController.meeting}
+            standupAutoOpenBoard={standupController.openBoardByDefault}
+            onStandupArrivalsChange={(arrivedAgentIds) => {
+              void standupController.reportArrivals(arrivedAgentIds);
+            }}
+            onStandupStartRequested={() => {
+              if (
+                !standupController.meeting ||
+                standupController.meeting.phase === "complete"
+              ) {
+                void standupController.startMeeting("manual");
+              }
+            }}
+            onMonitorSelect={(agentId) => {
+              setMonitorAgentId(agentId);
+              if (agentId && !isRemoteOfficeAgentId(agentId)) {
+                focusLocalAgent(agentId, { openChat: false });
+              }
+            }}
+            onAgentChatSelect={(agentId) => {
+              handleOpenAgentChat(agentId);
+            }}
+            onAddAgent={handleOpenCreateAgentWizard}
+            onAgentEdit={(agentId) => {
+              openAgentEditor(agentId, "avatar");
+            }}
+            onAgentDelete={(agentId) => {
+              void handleDeleteAgent(agentId);
+            }}
+            onDeskAssignmentChange={handleDeskAssignmentChange}
+            onDeskAssignmentsReset={handleDeskAssignmentsReset}
+            onGithubReviewDismiss={() => {
+              handleGithubReviewDismiss();
+            }}
+            onQaLabDismiss={() => {
+              handleQaDismiss();
+            }}
+            onPhoneCallSpeak={handlePhoneCallSpeak}
+            onPhoneCallComplete={handlePhoneCallComplete}
+            onTextMessageComplete={handleTextMessageComplete}
+            onOpenGithubSkillSetup={() => {
+              setMarketplaceOpen(true);
+            }}
+            onJukeboxInteract={() => {
+              setJukeboxOpen(true);
+            }}
+            onKanbanInteract={() => {
+              setKanbanInstallPromptOpen(true);
+            }}
+            taskBoardAgents={state.agents}
+            taskBoardCardsByStatus={taskBoard.cardsByStatus}
+            taskBoardSelectedCard={taskBoard.selectedCard}
+            taskBoardActiveRuns={taskBoard.activeRuns}
+            taskBoardCronJobs={taskBoard.cronJobs}
+            taskBoardCronLoading={taskBoard.cronLoading}
+            taskBoardCronError={
+              taskBoard.sharedTasksError ??
+              taskBoard.gatewayTasksError ??
+              taskBoard.cronError
             }
-          }}
-          onMonitorSelect={(agentId) => {
-            setMonitorAgentId(agentId);
-            if (agentId && !isRemoteOfficeAgentId(agentId)) {
-              focusLocalAgent(agentId, { openChat: false });
+            taskBoardCaptureDebug={
+              showHermesConsole ? taskBoard.taskCaptureDebug : undefined
             }
-          }}
-          onAgentChatSelect={(agentId) => {
-            handleOpenAgentChat(agentId);
-          }}
-          onAddAgent={handleOpenCreateAgentWizard}
-          onAgentEdit={(agentId) => {
-            openAgentEditor(agentId, "avatar");
-          }}
-          onAgentDelete={(agentId) => {
-            void handleDeleteAgent(agentId);
-          }}
-          onDeskAssignmentChange={handleDeskAssignmentChange}
-          onDeskAssignmentsReset={handleDeskAssignmentsReset}
-          onGithubReviewDismiss={() => {
-            handleGithubReviewDismiss();
-          }}
-          onQaLabDismiss={() => {
-            handleQaDismiss();
-          }}
-          onPhoneCallSpeak={handlePhoneCallSpeak}
-          onPhoneCallComplete={handlePhoneCallComplete}
-          onTextMessageComplete={handleTextMessageComplete}
-          onOpenGithubSkillSetup={() => {
-            setMarketplaceOpen(true);
-          }}
-          onJukeboxInteract={() => {
-            setJukeboxOpen(true);
-          }}
-          onKanbanInteract={() => {
-            setKanbanInstallPromptOpen(true);
-          }}
-          taskBoardAgents={state.agents}
-          taskBoardCardsByStatus={taskBoard.cardsByStatus}
-          taskBoardSelectedCard={taskBoard.selectedCard}
-          taskBoardActiveRuns={taskBoard.activeRuns}
-          taskBoardCronJobs={taskBoard.cronJobs}
-          taskBoardCronLoading={taskBoard.cronLoading}
-          taskBoardCronError={
-            taskBoard.sharedTasksError ?? taskBoard.gatewayTasksError ?? taskBoard.cronError
-          }
-          taskBoardCaptureDebug={showHermesConsole ? taskBoard.taskCaptureDebug : undefined}
-          onTaskBoardCreateCard={() => {
-            taskBoard.createManualCard();
-          }}
-          onTaskBoardMoveCard={taskBoard.moveCard}
-          onTaskBoardSelectCard={(cardId) => {
-            taskBoard.selectCard(cardId);
-          }}
-          onTaskBoardUpdateCard={taskBoard.updateCard}
-          onTaskBoardDeleteCard={taskBoard.removeCard}
-          onTaskBoardRefreshCronJobs={() => {
-            void taskBoard.refreshSharedTasks();
-            void taskBoard.refreshRemoteTasks();
-            void taskBoard.refreshCronJobs();
-          }}
-        />
+            onTaskBoardCreateCard={() => {
+              taskBoard.createManualCard();
+            }}
+            onTaskBoardMoveCard={taskBoard.moveCard}
+            onTaskBoardSelectCard={(cardId) => {
+              taskBoard.selectCard(cardId);
+            }}
+            onTaskBoardUpdateCard={taskBoard.updateCard}
+            onTaskBoardDeleteCard={taskBoard.removeCard}
+            onTaskBoardRefreshCronJobs={() => {
+              void taskBoard.refreshSharedTasks();
+              void taskBoard.refreshRemoteTasks();
+              void taskBoard.refreshCronJobs();
+            }}
+          />
         )}
         {jukeboxOpen ? (
           soundhermesReady ? (
@@ -4758,8 +5210,12 @@ export function OfficeScreen({
             }}
             onInstall={() => {
               const targetAgentId =
-                (selectedChatAgentId ?? state.selectedAgentId ?? state.agents[0]?.agentId ?? "")
-                  .trim() || null;
+                (
+                  selectedChatAgentId ??
+                  state.selectedAgentId ??
+                  state.agents[0]?.agentId ??
+                  ""
+                ).trim() || null;
               setKanbanInstallProgress({
                 active: true,
                 percent: 8,
@@ -4814,28 +5270,33 @@ export function OfficeScreen({
       </section>
 
       {showEmptyFleetBanner ? (
-        <div className="pointer-events-none fixed left-1/2 top-16 z-40 w-full max-w-xl -translate-x-1/2 px-4">
-          <div className="pointer-events-auto rounded-lg border border-amber-400/35 bg-black/80 px-4 py-3 shadow-2xl backdrop-blur">
-            <div className="flex items-center justify-between gap-3">
+        <div className="workspace-notice-region workspace-notice-region-fleet">
+          <div
+            className="workspace-notice"
+            data-tone="warning"
+            role="status"
+            aria-live="polite"
+            aria-atomic="true"
+          >
+            <div className="workspace-notice-layout">
               <div>
-                <p className="font-mono text-[10px] uppercase tracking-[0.16em] text-amber-200/80">
-                  연구원 연결 상태
-                </p>
-                <p className="mt-1 text-sm text-amber-50">{emptyFleetMessage}</p>
+                <p className="workspace-notice-label">연구원 연결 상태</p>
+                <p className="workspace-notice-message">{emptyFleetMessage}</p>
               </div>
-              <div className="flex shrink-0 items-center gap-2">
+              <div className="workspace-notice-actions">
                 <button
                   type="button"
-                  className="ui-btn-secondary px-3 py-2 text-xs font-semibold tracking-[0.05em] text-foreground"
+                  className="ui-btn-secondary"
                   onClick={() => {
-                    setResearchSection("settings"); setSidebarOpen(true);
+                    setResearchSection("settings");
+                    setSidebarOpen(true);
                   }}
                 >
                   연결 설정 확인
                 </button>
                 <button
                   type="button"
-                  className="ui-btn-secondary px-3 py-2 text-xs font-semibold tracking-[0.05em] text-foreground"
+                  className="ui-btn-secondary"
                   onClick={() => {
                     void loadAgents({ forceSettings: true });
                   }}
@@ -4849,39 +5310,114 @@ export function OfficeScreen({
       ) : null}
 
       {deleteAgentStatusLine ? (
-        <div className="pointer-events-none fixed left-1/2 top-5 z-40 -translate-x-1/2 px-4">
-          <div className="pointer-events-auto rounded-lg border border-red-400/30 bg-black/85 px-4 py-3 shadow-2xl backdrop-blur">
-            <div className="font-mono text-[10px] uppercase tracking-[0.16em] text-red-200/75">
-              연구원 변경 상태
+        <div className="workspace-notice-region workspace-notice-region-status">
+          <div className="workspace-notice" data-tone="warning" role="status">
+            <div className="workspace-notice-label">연구원 변경 상태</div>
+            <div className="workspace-notice-message">
+              {deleteAgentStatusLine}
             </div>
-            <div className="mt-1 text-sm text-red-50">{deleteAgentStatusLine}</div>
           </div>
         </div>
       ) : null}
 
       {!debugEnabled ? (
         <ResearchWorkspaceNavigation
-          open={sidebarOpen} section={researchSection}
-          onSectionChange={(section) => { setResearchSection(section); setSidebarOpen(true); if (window.innerWidth <= 760) setChatOpen(false); }}
-          onCloseSection={() => setSidebarOpen(false)} title={officeTitle}
-          connected={status === "connected"} researcherCount={researchLabAgents.length}
-          workingCount={status === "connected" ? researchLabAgents.filter(agent => agent.status === "working").length : 0}
-          taskOpen={chatOpen} onToggleTask={() => setChatOpen(value => !value)}
+          open={sidebarOpen}
+          section={researchSection}
+          onSectionChange={(section) => {
+            setResearchSection(section);
+            setSidebarOpen(true);
+            if (window.innerWidth <= 760) setChatOpen(false);
+          }}
+          onCloseSection={() => setSidebarOpen(false)}
+          title={officeTitle}
+          connectionStatus={status}
+          researcherCount={researchLabAgents.length}
+          workingCount={
+            status === "connected"
+              ? researchLabAgents.filter((agent) => agent.status === "working")
+                  .length
+              : 0
+          }
+          taskOpen={chatOpen}
+          onToggleTask={() => setChatOpen((value) => !value)}
           panels={{
-            work: <ResearchWorkPanel agents={state.agents} connected={status === "connected"} onOpen={handleOpenAgentChat} />,
-            results: <ResearchWorkPanel agents={state.agents} connected={status === "connected"} resultsOnly onOpen={handleOpenAgentChat} />,
-            researchers: <ResearchersPanel agents={researchLabAgents} connected={status === "connected"} onSelect={handleOpenAgentChat} />,
-            settings: <ResearchSettings
-              title={officeTitle} titleLoaded={officeTitleLoaded} onTitleChange={setOfficeTitle}
-              connected={status === "connected"} connecting={status === "connecting"}
-              url={gatewayUrl} token={token} adapter={selectedAdapterType} error={gatewayError}
-              onUrlChange={setGatewayUrl} onTokenChange={setToken} onAdapterChange={setSelectedAdapterType}
-              onConnect={() => void connect()} onDisconnect={disconnect}
-              renderMode={officeRenderMode} onRenderModeChange={handleOfficeRenderModeChange}
-              onOpenDiagnostics={showHermesConsole ? () => setHermesConsoleVisible(value => !value) : undefined}
-              onOpenTools={runtimeSupportsSkills ? () => setMarketplaceOpen(true) : undefined}
-              onManageResearchers={supportsCapability("config") ? handleOpenCreateAgentWizard : undefined}
-            />,
+            work: (
+              <ResearchWorkPanel
+                agents={state.agents}
+                durableWork={durableResearchWork}
+                historyError={researchTaskHistoryError}
+                connected={status === "connected"}
+                automation={researchAutomation}
+                onSetAutomation={
+                  runtimeSupportsResearchAutomation
+                    ? handleSetResearchAutomation
+                    : undefined
+                }
+                onRunAutomation={
+                  runtimeSupportsResearchAutomation
+                    ? handleRunResearchAutomation
+                    : undefined
+                }
+                onOpen={handleOpenAgentChat}
+                onPrepare={handlePrepareResearchRequest}
+              />
+            ),
+            results: (
+              <ResearchWorkPanel
+                agents={state.agents}
+                durableWork={durableResearchWork}
+                historyError={researchTaskHistoryError}
+                connected={status === "connected"}
+                resultsOnly
+                onOpen={handleOpenAgentChat}
+                onPrepare={handlePrepareResearchRequest}
+              />
+            ),
+            researchers: (
+              <ResearchersPanel
+                agents={researchLabAgents}
+                connected={status === "connected"}
+                onSelect={handleOpenAgentChat}
+              />
+            ),
+            settings: (
+              <ResearchSettings
+                title={officeTitle}
+                titleLoaded={officeTitleLoaded}
+                onTitleChange={setOfficeTitle}
+                connected={status === "connected"}
+                connecting={status === "connecting"}
+                url={gatewayUrl}
+                token={token}
+                adapter={selectedAdapterType}
+                error={gatewayError}
+                onUrlChange={setGatewayUrl}
+                onTokenChange={setToken}
+                onAdapterChange={setSelectedAdapterType}
+                onConnect={() => void connect()}
+                renderMode={officeRenderMode}
+                onRenderModeChange={handleOfficeRenderModeChange}
+                onOpenDiagnostics={
+                  showHermesConsole
+                    ? () => setHermesConsoleVisible((value) => !value)
+                    : undefined
+                }
+                onOpenTools={
+                  runtimeSupportsSkills
+                    ? () => setMarketplaceOpen(true)
+                    : undefined
+                }
+                onManageResearchers={
+                  supportsCapability("config")
+                    ? handleOpenCreateAgentWizard
+                    : undefined
+                }
+                onOpenOnboarding={handleOpenOnboarding}
+                onboardingStatus={onboardingStatus}
+                showAdvancedRuntimeSettings={debugEnabled}
+              />
+            ),
           }}
         />
       ) : null}
@@ -4903,24 +5439,31 @@ export function OfficeScreen({
 
       {showOnboardingWizard ? (
         <OnboardingWizard
-          key={companyCreatedSignal > 0 ? `onboarding-company-created-${companyCreatedSignal}` : "onboarding-default"}
+          key={
+            companyCreatedSignal > 0
+              ? `onboarding-company-created-${companyCreatedSignal}`
+              : "onboarding-default"
+          }
           gatewayConnected={status === "connected"}
           agentCount={state.agents.length}
-          gatewayUrl={gatewayUrl}
-          token={token}
-          onGatewayUrlChange={setGatewayUrl}
-          onTokenChange={setToken}
           onConnect={() => {
             void connect();
           }}
-          adapterType={selectedAdapterType}
-          onAdapterTypeChange={setSelectedAdapterType}
           onComplete={handleCompleteOnboarding}
+          onDismiss={handleDismissOnboarding}
           onOpenCompanyBuilder={handleOpenCompanyBuilder}
-          initialStep={companyCreatedSignal > 0 ? "complete" : "welcome"}
+          focusSuspended={companyBuilderOpen}
+          initialStep={onboardingInitialStep}
           initialCompletedSteps={
             companyCreatedSignal > 0
-              ? ["welcome", "prerequisites", "connect", "agents", "company", "complete"]
+              ? [
+                  "welcome",
+                  "prerequisites",
+                  "connect",
+                  "agents",
+                  "company",
+                  "complete",
+                ]
               : undefined
           }
           createdCompanyName={createdCompanyName}
@@ -4930,15 +5473,21 @@ export function OfficeScreen({
         />
       ) : null}
 
-
-
       {showHermesConsole && hermesConsoleVisible ? (
-        <section className="pointer-events-auto fixed bottom-20 left-3 z-30 flex w-[520px] max-w-[calc(100vw-1.5rem)] flex-col overflow-hidden rounded-xl border border-[#e2dccf] bg-[#fbf8f2]/95 shadow-lg backdrop-blur">
-          <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1 border-b border-[#e2dccf] px-3 py-2 text-[12px] font-semibold text-[#2f3133]">
-            <span className="whitespace-nowrap">에이전트 이벤트 콘솔</span>
-            <div className="flex flex-wrap items-center gap-2 [&>*]:shrink-0 [&>*]:whitespace-nowrap">
-              <span className="font-mono text-[10px] font-normal text-[#8a847a]">
-                에이전트 {state.agents.length} | 이벤트{" "}
+        <section
+          className="workspace-event-console"
+          aria-labelledby="workspace-event-console-title"
+        >
+          <div className="workspace-event-console-header">
+            <span
+              id="workspace-event-console-title"
+              className="whitespace-nowrap"
+            >
+              연구원 이벤트 콘솔
+            </span>
+            <div className="workspace-event-console-actions">
+              <span className="workspace-event-console-meta">
+                연구원 {state.agents.length} | 이벤트{" "}
                 {filteredHermesLogEntries.length}/{hermesLogEntries.length}
               </span>
               <button
@@ -4946,7 +5495,7 @@ export function OfficeScreen({
                 onClick={() => {
                   void handleCopyHermesConsoleJson();
                 }}
-                className="rounded-full border border-[#e2dccf] bg-white px-2 py-0.5 text-[10px] font-medium text-[#4f4c47] transition-colors hover:border-[#b8c6ab] hover:text-[#4f6545]"
+                className="workspace-event-console-action"
               >
                 {hermesConsoleCopyStatus === "copied"
                   ? "복사됨"
@@ -4957,14 +5506,14 @@ export function OfficeScreen({
               <button
                 type="button"
                 onClick={handleDownloadHermesConsoleJson}
-                className="rounded-full border border-[#e2dccf] bg-white px-2 py-0.5 text-[10px] font-medium text-[#4f4c47] transition-colors hover:border-[#b8c6ab] hover:text-[#4f6545]"
+                className="workspace-event-console-action"
               >
                 JSON 다운로드
               </button>
               <button
                 type="button"
                 onClick={handleClearHermesConsole}
-                className="rounded-full border border-[#e2dccf] bg-white px-2 py-0.5 text-[10px] font-medium text-[#4f4c47] transition-colors hover:border-[#b8c6ab] hover:text-[#4f6545]"
+                className="workspace-event-console-action"
               >
                 지우기
               </button>
@@ -4973,172 +5522,188 @@ export function OfficeScreen({
                 onClick={() =>
                   setHermesConsoleCollapsed((previous) => !previous)
                 }
-                className="rounded-full border border-[#e2dccf] bg-white px-2 py-0.5 text-[10px] font-medium text-[#4f4c47] transition-colors hover:border-[#b8c6ab] hover:text-[#4f6545]"
+                className="workspace-event-console-action"
               >
                 {hermesConsoleCollapsed ? "펼치기" : "접기"}
               </button>
             </div>
           </div>
           {!hermesConsoleCollapsed ? (
-            <div className="flex h-[320px] flex-col gap-3 overflow-y-auto bg-[#02090b]/96 px-3 py-2 font-mono text-[10px] leading-4">
-            <div className="rounded border border-cyan-500/10 bg-cyan-950/10 p-2">
-              <div className="flex items-center gap-2">
-                <input
-                  type="text"
-                  value={hermesConsoleSearch}
-                  onChange={(event) =>
-                    setHermesConsoleSearch(event.target.value)
-                  }
-                  placeholder="로그, payload, thinking, 사용자 입력 검색"
-                  className="min-w-0 flex-1 rounded border border-cyan-500/20 bg-black/35 px-2 py-1 text-[10px] normal-case tracking-normal text-cyan-50 placeholder:text-cyan-100/30 focus:border-cyan-400/40 focus:outline-none"
-                />
-                {hermesConsoleSearch ? (
-                  <button
-                    type="button"
-                    onClick={() => setHermesConsoleSearch("")}
-                    className="rounded border border-cyan-500/20 px-2 py-1 text-[9px] uppercase tracking-[0.16em] text-cyan-100/70 transition-colors hover:border-cyan-400/45 hover:text-cyan-50"
-                  >
-                    초기화
-                  </button>
-                ) : null}
-              </div>
-            </div>
-            {hermesLiveStateMatchesSearch ? (
-              <div className="rounded border border-cyan-500/10 bg-cyan-950/10 p-2">
-                <div className="mb-1 text-[9px] uppercase tracking-[0.16em] text-cyan-300/70">
-                  실시간 Hermes 상태
+            <div className="workspace-event-console-log">
+              <div className="workspace-event-console-card">
+                <div className="flex items-center gap-2">
+                  <input
+                    type="text"
+                    value={hermesConsoleSearch}
+                    onChange={(event) =>
+                      setHermesConsoleSearch(event.target.value)
+                    }
+                    aria-label="이벤트 검색"
+                    placeholder="로그, 원본 데이터, 추론, 사용자 입력 검색"
+                    className="workspace-event-console-search"
+                  />
+                  {hermesConsoleSearch ? (
+                    <button
+                      type="button"
+                      onClick={() => setHermesConsoleSearch("")}
+                      className="workspace-event-console-reset"
+                    >
+                      초기화
+                    </button>
+                  ) : null}
                 </div>
-                <pre className="whitespace-pre-wrap break-words text-cyan-100/80">
-                  {renderHermesHighlightedText(
-                    hermesLiveStateText,
-                    hermesConsoleSearch,
-                  )}
-                </pre>
               </div>
-            ) : (
-              <div className="rounded border border-cyan-500/10 bg-cyan-950/10 p-2 text-cyan-100/45">
-                실시간 Hermes 상태가 현재 검색어와 일치하지 않습니다.
-              </div>
-            )}
-            <div className="text-[9px] uppercase tracking-[0.16em] text-cyan-300/70">
-              Hermes 게이트웨이 원본 이벤트
-            </div>
-            {filteredHermesLogEntries.length === 0 ? (
-              <div className="rounded border border-cyan-500/10 bg-cyan-950/10 p-2 text-cyan-100/45">
-                {hermesLogEntries.length === 0
-                  ? "아직 받은 Hermes 게이트웨이 이벤트가 없습니다."
-                  : "현재 검색어와 일치하는 Hermes 이벤트가 없습니다."}
-              </div>
-            ) : (
-              filteredHermesLogEntries.map((entry) => {
-                const isUserMessage = entry.role === "user";
-                return (
-                  <div
-                    key={entry.id}
-                    className={`rounded border p-2 ${
-                      isUserMessage
-                        ? "border-amber-400/30 bg-amber-950/12"
-                        : "border-cyan-500/12 bg-cyan-950/8"
-                    }`}
-                  >
-                    <div className="flex items-center justify-between gap-3">
-                      <div
-                        className={`text-[9px] uppercase tracking-[0.16em] ${
-                          isUserMessage
-                            ? "text-amber-300/85"
-                            : "text-cyan-300/75"
-                        }`}
-                      >
-                        {renderHermesHighlightedText(
-                          `[${entry.timestamp}] ${entry.eventName} / ${entry.eventKind}`,
-                          hermesConsoleSearch,
-                        )}
-                      </div>
-                      {entry.role ? (
-                        <span
-                          className={`rounded px-1.5 py-0.5 text-[9px] uppercase ${
-                            isUserMessage
-                              ? "bg-amber-400/15 text-amber-200"
-                              : "bg-cyan-400/10 text-cyan-200/80"
-                          }`}
-                        >
-                          {entry.role}
-                        </span>
-                      ) : null}
-                    </div>
-                    <div className="mt-1 whitespace-pre-wrap break-words text-cyan-100/55">
-                      {renderHermesHighlightedText(
-                        entry.summary,
-                        hermesConsoleSearch,
-                      )}
-                    </div>
-                    {entry.messageText ? (
-                      <div className="mt-2 rounded border border-amber-400/20 bg-amber-950/25 px-2 py-1 text-amber-100">
-                        <div className="text-[9px] uppercase tracking-[0.16em] text-amber-300/75">
-                          User / Message Text
-                        </div>
-                        <div className="mt-1 whitespace-pre-wrap break-words">
-                          {renderHermesHighlightedText(
-                            entry.messageText,
-                            hermesConsoleSearch,
-                          )}
-                        </div>
-                      </div>
-                    ) : null}
-                    {entry.thinkingText ? (
-                      <div className="mt-2 rounded border border-fuchsia-400/15 bg-fuchsia-950/15 px-2 py-1 text-fuchsia-100/90">
-                        <div className="text-[9px] uppercase tracking-[0.16em] text-fuchsia-300/70">
-                          Thinking
-                        </div>
-                        <div className="mt-1 whitespace-pre-wrap break-words">
-                          {renderHermesHighlightedText(
-                            entry.thinkingText,
-                            hermesConsoleSearch,
-                          )}
-                        </div>
-                      </div>
-                    ) : null}
-                    {entry.streamText ? (
-                      <div className="mt-2 rounded border border-cyan-400/15 bg-cyan-950/18 px-2 py-1 text-cyan-50/90">
-                        <div className="text-[9px] uppercase tracking-[0.16em] text-cyan-300/70">
-                          Stream
-                        </div>
-                        <div className="mt-1 whitespace-pre-wrap break-words">
-                          {renderHermesHighlightedText(
-                            entry.streamText,
-                            hermesConsoleSearch,
-                          )}
-                        </div>
-                      </div>
-                    ) : null}
-                    {entry.toolText ? (
-                      <div className="mt-2 rounded border border-violet-400/15 bg-violet-950/15 px-2 py-1 text-violet-100/90">
-                        <div className="text-[9px] uppercase tracking-[0.16em] text-violet-300/70">
-                          도구 출력
-                        </div>
-                        <div className="mt-1 whitespace-pre-wrap break-words">
-                          {renderHermesHighlightedText(
-                            entry.toolText,
-                            hermesConsoleSearch,
-                          )}
-                        </div>
-                      </div>
-                    ) : null}
-                    <details className="mt-2">
-                      <summary className="cursor-pointer text-[9px] uppercase tracking-[0.16em] text-cyan-300/55">
-                        Raw Payload
-                      </summary>
-                      <pre className="mt-1 whitespace-pre-wrap break-words text-cyan-100/45">
-                        {renderHermesHighlightedText(
-                          entry.payloadText,
-                          hermesConsoleSearch,
-                        )}
-                      </pre>
-                    </details>
+              {hermesLiveStateMatchesSearch ? (
+                <div className="workspace-event-console-card">
+                  <div className="workspace-event-console-label">
+                    실시간 Hermes 상태
                   </div>
-                );
-              })
-            )}
+                  <pre className="workspace-event-console-pre">
+                    {renderHermesHighlightedText(
+                      hermesLiveStateText,
+                      hermesConsoleSearch,
+                    )}
+                  </pre>
+                </div>
+              ) : (
+                <div className="workspace-event-console-card workspace-event-console-empty">
+                  실시간 Hermes 상태가 현재 검색어와 일치하지 않습니다.
+                </div>
+              )}
+              <div className="workspace-event-console-label">
+                Hermes Gateway 원본 이벤트
+              </div>
+              {filteredHermesLogEntries.length === 0 ? (
+                <div className="workspace-event-console-card workspace-event-console-empty">
+                  {hermesLogEntries.length === 0
+                    ? "아직 받은 Hermes Gateway 이벤트가 없습니다."
+                    : "현재 검색어와 일치하는 Hermes 이벤트가 없습니다."}
+                </div>
+              ) : (
+                filteredHermesLogEntries.map((entry) => {
+                  const isUserMessage = entry.role === "user";
+                  return (
+                    <div
+                      key={entry.id}
+                      className="workspace-event-console-card"
+                      data-tone={isUserMessage ? "user" : "event"}
+                    >
+                      <div className="flex items-center justify-between gap-3">
+                        <div
+                          className="workspace-event-console-label"
+                          data-tone={isUserMessage ? "user" : "event"}
+                        >
+                          {renderHermesHighlightedText(
+                            `[${entry.timestamp}] ${entry.eventName} / ${entry.eventKind}`,
+                            hermesConsoleSearch,
+                          )}
+                        </div>
+                        {entry.role ? (
+                          <span
+                            className="workspace-event-console-role"
+                            data-tone={isUserMessage ? "user" : "event"}
+                          >
+                            {entry.role}
+                          </span>
+                        ) : null}
+                      </div>
+                      <div className="workspace-event-console-summary">
+                        {renderHermesHighlightedText(
+                          entry.summary,
+                          hermesConsoleSearch,
+                        )}
+                      </div>
+                      {entry.messageText ? (
+                        <div
+                          className="workspace-event-console-detail"
+                          data-tone="user"
+                        >
+                          <div
+                            className="workspace-event-console-label"
+                            data-tone="user"
+                          >
+                            사용자 메시지
+                          </div>
+                          <div className="mt-1 whitespace-pre-wrap break-words">
+                            {renderHermesHighlightedText(
+                              entry.messageText,
+                              hermesConsoleSearch,
+                            )}
+                          </div>
+                        </div>
+                      ) : null}
+                      {entry.thinkingText ? (
+                        <div
+                          className="workspace-event-console-detail"
+                          data-tone="thinking"
+                        >
+                          <div
+                            className="workspace-event-console-label"
+                            data-tone="thinking"
+                          >
+                            추론
+                          </div>
+                          <div className="mt-1 whitespace-pre-wrap break-words">
+                            {renderHermesHighlightedText(
+                              entry.thinkingText,
+                              hermesConsoleSearch,
+                            )}
+                          </div>
+                        </div>
+                      ) : null}
+                      {entry.streamText ? (
+                        <div
+                          className="workspace-event-console-detail"
+                          data-tone="event"
+                        >
+                          <div
+                            className="workspace-event-console-label"
+                            data-tone="event"
+                          >
+                            응답 스트림
+                          </div>
+                          <div className="mt-1 whitespace-pre-wrap break-words">
+                            {renderHermesHighlightedText(
+                              entry.streamText,
+                              hermesConsoleSearch,
+                            )}
+                          </div>
+                        </div>
+                      ) : null}
+                      {entry.toolText ? (
+                        <div
+                          className="workspace-event-console-detail"
+                          data-tone="tool"
+                        >
+                          <div
+                            className="workspace-event-console-label"
+                            data-tone="tool"
+                          >
+                            도구 출력
+                          </div>
+                          <div className="mt-1 whitespace-pre-wrap break-words">
+                            {renderHermesHighlightedText(
+                              entry.toolText,
+                              hermesConsoleSearch,
+                            )}
+                          </div>
+                        </div>
+                      ) : null}
+                      <details className="workspace-event-console-details">
+                        <summary className="workspace-event-console-label">
+                          원본 데이터
+                        </summary>
+                        <pre className="workspace-event-console-pre workspace-event-console-raw">
+                          {renderHermesHighlightedText(
+                            entry.payloadText,
+                            hermesConsoleSearch,
+                          )}
+                        </pre>
+                      </details>
+                    </div>
+                  );
+                })
+              )}
             </div>
           ) : null}
         </section>
@@ -5150,21 +5715,56 @@ export function OfficeScreen({
         }`}
       >
         {chatOpen && (
-          <div
-            className="lab-theme flex overflow-hidden rounded-2xl border border-[#e2dccf] bg-[#f7f3ec] shadow-2xl"
-          >
+          <div className="workspace-task-surface lab-theme">
             <div className="flex min-w-0 flex-1 flex-col">
               {focusedChatAgent ? (
                 <ResearcherTaskPanel
                   key={`${focusedChatAgent.agentId}:${focusedChatAgent.sessionKey}:${focusedChatAgent.sessionEpoch ?? 0}`}
-                  agent={focusedChatAgent} connected={status === "connected"} models={gatewayModels}
-                  stopBusy={chatController.stopBusyAgentId === focusedChatAgent.agentId}
-                  onDraftChange={value => chatController.handleDraftChange(focusedChatAgent.agentId, value)}
-                  onSend={message => { void handleChatSend(focusedChatAgent.agentId, focusedChatAgent.sessionKey, message); }}
-                  onStop={() => { void chatController.handleStopRun(focusedChatAgent.agentId, focusedChatAgent.sessionKey); }}
-                  onRemoveQueued={index => chatController.removeQueuedMessage(focusedChatAgent.agentId, index)}
-                  onModelChange={value => dispatch({ type: "updateAgent", agentId: focusedChatAgent.agentId, patch: { model: value ?? undefined } })}
-                  onNewSession={() => chatController.handleNewSession(focusedChatAgent.agentId)}
+                  agent={focusedChatAgent}
+                  connected={status === "connected"}
+                  models={gatewayModels}
+                  stopBusy={
+                    chatController.stopBusyAgentId === focusedChatAgent.agentId
+                  }
+                  activeWork={
+                    activeResearchWorkByAgentId.get(focusedChatAgent.agentId) ??
+                    null
+                  }
+                  onDraftChange={(value) =>
+                    chatController.handleDraftChange(
+                      focusedChatAgent.agentId,
+                      value,
+                    )
+                  }
+                  onSend={(message) => {
+                    void handleChatSend(
+                      focusedChatAgent.agentId,
+                      focusedChatAgent.sessionKey,
+                      message,
+                    );
+                  }}
+                  onStop={() => {
+                    void chatController.handleStopRun(
+                      focusedChatAgent.agentId,
+                      focusedChatAgent.sessionKey,
+                    );
+                  }}
+                  onRemoveQueued={(index) =>
+                    chatController.removeQueuedMessage(
+                      focusedChatAgent.agentId,
+                      index,
+                    )
+                  }
+                  onModelChange={(value) =>
+                    dispatch({
+                      type: "updateAgent",
+                      agentId: focusedChatAgent.agentId,
+                      patch: { model: value ?? undefined },
+                    })
+                  }
+                  onNewSession={() =>
+                    chatController.handleNewSession(focusedChatAgent.agentId)
+                  }
                   onClose={() => setChatOpen(false)}
                 />
               ) : focusedRemoteChatTarget && focusedRemoteChatState ? (
@@ -5176,95 +5776,121 @@ export function OfficeScreen({
                   draft={focusedRemoteChatState.draft}
                   mode={focusedRemoteChatState.mode}
                   handoffContext={focusedRemoteChatState.handoffContext}
-                  handoffDeliverables={focusedRemoteChatState.handoffDeliverables}
+                  handoffDeliverables={
+                    focusedRemoteChatState.handoffDeliverables
+                  }
                   handoffAcceptance={focusedRemoteChatState.handoffAcceptance}
                   error={focusedRemoteChatState.error}
                   messages={focusedRemoteChatState.messages}
                   disabledReason={remoteMessagingDisabledReason}
                   onDraftChange={(value) => {
-                    updateRemoteChatSession(focusedRemoteChatTarget.id, (session) => ({
-                      ...session,
-                      draft: value,
-                      error: null,
-                    }));
+                    updateRemoteChatSession(
+                      focusedRemoteChatTarget.id,
+                      (session) => ({
+                        ...session,
+                        draft: value,
+                        error: null,
+                      }),
+                    );
                   }}
                   onModeChange={(value) => {
-                    updateRemoteChatSession(focusedRemoteChatTarget.id, (session) => ({
-                      ...session,
-                      mode: value,
-                      error: null,
-                    }));
+                    updateRemoteChatSession(
+                      focusedRemoteChatTarget.id,
+                      (session) => ({
+                        ...session,
+                        mode: value,
+                        error: null,
+                      }),
+                    );
                   }}
                   onHandoffContextChange={(value) => {
-                    updateRemoteChatSession(focusedRemoteChatTarget.id, (session) => ({
-                      ...session,
-                      handoffContext: value,
-                    }));
+                    updateRemoteChatSession(
+                      focusedRemoteChatTarget.id,
+                      (session) => ({
+                        ...session,
+                        handoffContext: value,
+                      }),
+                    );
                   }}
                   onHandoffDeliverablesChange={(value) => {
-                    updateRemoteChatSession(focusedRemoteChatTarget.id, (session) => ({
-                      ...session,
-                      handoffDeliverables: value,
-                    }));
+                    updateRemoteChatSession(
+                      focusedRemoteChatTarget.id,
+                      (session) => ({
+                        ...session,
+                        handoffDeliverables: value,
+                      }),
+                    );
                   }}
                   onHandoffAcceptanceChange={(value) => {
-                    updateRemoteChatSession(focusedRemoteChatTarget.id, (session) => ({
-                      ...session,
-                      handoffAcceptance: value,
-                    }));
+                    updateRemoteChatSession(
+                      focusedRemoteChatTarget.id,
+                      (session) => ({
+                        ...session,
+                        handoffAcceptance: value,
+                      }),
+                    );
                   }}
                   onSend={(message) => {
-                    void handleRemoteAgentChatSend(focusedRemoteChatTarget.id, message);
+                    void handleRemoteAgentChatSend(
+                      focusedRemoteChatTarget.id,
+                      message,
+                    );
                   }}
                   onHandoff={(message) => {
-                    void handleRemoteAgentHandoff(focusedRemoteChatTarget.id, message);
+                    void handleRemoteAgentHandoff(
+                      focusedRemoteChatTarget.id,
+                      message,
+                    );
                   }}
                 />
               ) : (
-                <div className="workspace-empty"><h2>작업할 연구원을 선택해 주세요</h2><p>연구실의 인물 또는 연구원 목록에서 선택할 수 있습니다.</p><button type="button" className="ui-btn-primary" onClick={() => { setResearchSection("researchers"); setSidebarOpen(true); if (window.innerWidth <= 760) setChatOpen(false); }}>연구원 선택</button></div>
+                <div className="workspace-empty">
+                  <h2>작업할 연구원을 선택해 주세요</h2>
+                  <p>연구실의 인물 또는 연구원 목록에서 선택할 수 있습니다.</p>
+                  <button
+                    type="button"
+                    className="ui-btn-primary"
+                    onClick={() => {
+                      setResearchSection("researchers");
+                      setSidebarOpen(true);
+                      if (window.innerWidth <= 760) setChatOpen(false);
+                    }}
+                  >
+                    연구원 선택
+                  </button>
+                </div>
               )}
             </div>
           </div>
         )}
-
       </div>
 
       {mainVoiceState !== "idle" || mainVoiceError ? (
         <div className="pointer-events-none fixed inset-x-0 bottom-6 z-40 flex justify-center">
           <div
-            className={`flex min-w-[220px] items-center gap-3 rounded-full border px-4 py-3 font-mono text-[12px] shadow-2xl backdrop-blur ${
-              mainVoiceError
-                ? "border-red-500/45 bg-red-950/75 text-red-100"
-                : "border-cyan-400/35 bg-black/70 text-white"
-            }`}
+            className="workspace-voice-status"
+            data-tone={mainVoiceError ? "error" : "active"}
           >
             <div
-              className={`flex h-10 w-10 items-center justify-center rounded-full ${
-                mainVoiceState === "recording"
-                  ? "bg-red-500/25 text-red-200"
-                  : mainVoiceState === "transcribing"
-                    ? "bg-cyan-400/20 text-cyan-100"
-                    : "bg-white/10 text-white"
-              }`}
+              className="workspace-voice-status-icon"
+              data-state={mainVoiceState}
             >
               <Mic className="h-5 w-5" />
             </div>
             <div className="flex flex-col">
-              <span className="text-[10px] uppercase tracking-[0.18em] text-white/55">
-                Main agent
-              </span>
-              <span className="text-[12px] font-medium text-white">
+              <span className="workspace-voice-status-label">주 연구원</span>
+              <span className="workspace-voice-status-message">
                 {mainVoiceError
                   ? mainVoiceError
                   : mainVoiceState === "recording"
-                    ? "Listening. Release Option to send."
+                    ? "듣는 중입니다. Option 키를 놓으면 전송합니다."
                     : mainVoiceState === "transcribing"
-                      ? "Transcribing your voice note."
+                      ? "음성 메모를 텍스트로 변환 중입니다."
                       : mainVoiceState === "requesting"
-                        ? "Requesting microphone access."
+                        ? "마이크 사용 권한을 요청하고 있습니다."
                         : !mainVoiceSupported
-                          ? "Voice shortcuts are not supported in this browser."
-                          : "Voice shortcut ready."}
+                          ? "이 브라우저에서는 음성 단축키를 지원하지 않습니다."
+                          : "음성 단축키를 사용할 수 있습니다."}
               </span>
             </div>
           </div>
@@ -5272,21 +5898,21 @@ export function OfficeScreen({
       ) : null}
 
       {debugEnabled ? (
-        <section className="fixed bottom-3 right-3 z-50 max-h-[45vh] w-[560px] overflow-auto rounded border border-slate-700 bg-black/90 p-3 font-mono text-[11px] text-slate-100">
-          <div className="mb-2 font-semibold text-cyan-300">office debug</div>
-          <div className="mb-2 text-slate-400">
+        <section
+          className="workspace-debug-panel"
+          aria-label="연구실 디버그 정보"
+        >
+          <div className="workspace-debug-title">office debug</div>
+          <div className="workspace-debug-muted">
             status: {status} | agents: {state.agents.length}
           </div>
           {debugRows.length === 0 ? (
-            <div className="text-slate-500">No debug data yet.</div>
+            <div className="workspace-debug-subtle">No debug data yet.</div>
           ) : (
             <div className="space-y-2">
               {debugRows.map((row) => (
-                <div
-                  key={row.agentId}
-                  className="rounded border border-slate-800 p-2"
-                >
-                  <div className="text-cyan-200">
+                <div key={row.agentId} className="workspace-debug-row">
+                  <div className="workspace-debug-title">
                     {row.name} ({row.agentId})
                   </div>
                   <div>
@@ -5297,19 +5923,19 @@ export function OfficeScreen({
                   <div>
                     lastRole={row.lastRole} messages={row.messageCount}
                   </div>
-                  <div className="truncate text-slate-400">
+                  <div className="workspace-debug-muted truncate">
                     detectedSession={row.detectedSessionKey || "-"}
                   </div>
-                  <div className="truncate text-slate-400">
+                  <div className="workspace-debug-muted truncate">
                     lastText={row.lastText || "-"}
                   </div>
-                  <div className="truncate text-slate-500">
+                  <div className="workspace-debug-subtle truncate">
                     sessions={row.inspectedSessions || "-"}
                   </div>
-                  <div className="text-slate-500">
+                  <div className="workspace-debug-subtle">
                     source={row.inferenceSource}
                   </div>
-                  <div className="text-slate-500">at={row.at}</div>
+                  <div className="workspace-debug-subtle">at={row.at}</div>
                 </div>
               ))}
             </div>
@@ -5374,6 +6000,6 @@ export function OfficeScreen({
         onGeneratePlan={handleGenerateCompanyPlan}
         onCreateCompany={handleCreateCompanyFromPlan}
       />
-    </main>
+    </div>
   );
 }

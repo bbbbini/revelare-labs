@@ -27,7 +27,9 @@ export type RuntimeCapability =
   | "skills"
   | "cron"
   | "files"
-  | "agent-roles";
+  | "agent-roles"
+  | "research-tasks"
+  | "research-automation";
 
 export type RuntimeProviderId =
   | "hermes"

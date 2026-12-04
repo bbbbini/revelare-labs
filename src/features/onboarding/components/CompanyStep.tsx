@@ -15,15 +15,15 @@ export const CompanyStep = ({
 
   return (
     <div className="space-y-4">
-      <div className="rounded-lg border border-amber-500/20 bg-amber-500/10 px-4 py-4">
+      <div className="rounded-lg border border-border bg-accent px-4 py-4">
         <div className="flex items-start gap-3">
-          <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-amber-500/15">
-            <Building2 className="h-5 w-5 text-amber-700" />
+          <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-surface-1">
+            <Building2 className="h-5 w-5 text-primary" />
           </div>
           <div className="space-y-2">
             <p className="text-sm font-semibold text-foreground">AI로 연구팀 구성하기</p>
             <p className="text-xs leading-5 text-muted-foreground">
-              연구팀가 하는 일을 설명하면 전문 연구원, 작업 파일, 역할 지침을 갖춘 전체 조직 구조로
+              연구팀이 하는 일을 설명하면 전문 연구원, 작업 파일, 역할 지침을 갖춘 전체 조직 구조로
               만들어 줍니다.
             </p>
           </div>
@@ -64,7 +64,7 @@ export const CompanyStep = ({
           <div className="flex justify-center">
             <button
               type="button"
-              className="inline-flex items-center gap-2 rounded-md bg-amber-500 px-4 py-2 text-xs font-semibold text-[#1a1206] transition-colors hover:bg-amber-400"
+              className="ui-btn-primary inline-flex items-center gap-2 px-4 py-2 text-xs font-semibold"
               onClick={onOpenCompanyBuilder}
             >
               <Sparkles className="h-3.5 w-3.5" />
@@ -72,8 +72,8 @@ export const CompanyStep = ({
             </button>
           </div>
         ) : (
-          <div className="rounded-md border border-amber-500/20 bg-amber-500/10 px-4 py-3 text-xs text-amber-700">
-            AI로 연구팀를 생성하려면 런타임에 연결하고 기획 연구원를 1명 이상 준비해 두세요.
+          <div className="rounded-md border border-border bg-accent px-4 py-3 text-xs text-primary">
+            AI로 연구팀을 생성하려면 런타임에 연결하고 기획 연구원을 1명 이상 준비해 두세요.
           </div>
         )}
       </div>

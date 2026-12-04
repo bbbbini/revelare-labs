@@ -48,8 +48,8 @@ export const ONBOARDING_STEPS: OnboardingStep[] = [
   },
   {
     id: "connect",
-    title: "연구실 연결",
-    description: "런타임 인스턴스에 연결합니다",
+    title: "Security Labs 준비",
+    description: "연구 환경의 준비 상태를 확인합니다",
     skippable: false,
   },
   {
