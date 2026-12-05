@@ -1003,14 +1003,6 @@ export function OfficeScreen({
   const [agentsLoaded, setAgentsLoaded] = useState(false);
   const [didAttemptGatewayConnect, setDidAttemptGatewayConnect] =
     useState(false);
-  const [
-    showDelayedGatewayLoadingOverlay,
-    setShowDelayedGatewayLoadingOverlay,
-  ] = useState(false);
-  const [
-    showDelayedGatewayConnectOverlay,
-    setShowDelayedGatewayConnectOverlay,
-  ] = useState(false);
   const [clockTick, setClockTick] = useState(0);
   const [debugRows, setDebugRows] = useState<OfficeDebugRow[]>([]);
   const [feedEvents, setFeedEvents] = useState<OfficeFeedEvent[]>([]);
@@ -1191,7 +1183,6 @@ export function OfficeScreen({
   );
   const router = useRouter();
   const {
-    showOnboarding,
     status: onboardingStatus,
     lastStep: onboardingLastStep,
     completeOnboarding,
@@ -1308,7 +1299,7 @@ export function OfficeScreen({
     voiceId: voiceRepliesPreference.voiceId,
     speed: voiceRepliesPreference.speed,
   });
-  const showOnboardingWizard = showOnboarding || forceShowOnboarding;
+  const showOnboardingWizard = forceShowOnboarding;
   const handleOpenOnboarding = useCallback(() => {
     onboardingReturnFocusRef.current =
       document.activeElement instanceof HTMLElement
@@ -4846,58 +4837,8 @@ export function OfficeScreen({
   // No longer force-close the jukebox panel when skill is disabled;
   // the panel handles the disabled state itself.
 
-  useEffect(() => {
-    if (
-      status === "connecting" &&
-      !agentsLoaded &&
-      gatewayUrl.trim().length > 0 &&
-      !shouldPromptForConnect
-    ) {
-      const timeoutId = window.setTimeout(() => {
-        setShowDelayedGatewayLoadingOverlay(true);
-      }, GATEWAY_LOADING_OVERLAY_DELAY_MS);
-      return () => {
-        window.clearTimeout(timeoutId);
-      };
-    }
-    setShowDelayedGatewayLoadingOverlay(false);
-  }, [agentsLoaded, gatewayUrl, shouldPromptForConnect, status]);
-
-  useEffect(() => {
-    if (
-      status === "disconnected" &&
-      !agentsLoaded &&
-      didAttemptGatewayConnect &&
-      !shouldPromptForConnect
-    ) {
-      const timeoutId = window.setTimeout(() => {
-        setShowDelayedGatewayConnectOverlay(true);
-      }, GATEWAY_CONNECT_OVERLAY_DELAY_MS);
-      return () => {
-        window.clearTimeout(timeoutId);
-      };
-    }
-    setShowDelayedGatewayConnectOverlay(false);
-  }, [agentsLoaded, didAttemptGatewayConnect, shouldPromptForConnect, status]);
-
-  const showGatewayLoadingOverlay =
-    !agentsLoaded &&
-    (!connectPromptReady ||
-      (gatewayUrl.trim().length > 0 &&
-        !shouldPromptForConnect &&
-        ((!didAttemptGatewayConnect && showDelayedGatewayLoadingOverlay) ||
-          (status === "connecting" && showDelayedGatewayLoadingOverlay))));
-  const showGatewayConnectOverlay =
-    connectPromptReady &&
-    status === "disconnected" &&
-    !agentsLoaded &&
-    (shouldPromptForConnect || showDelayedGatewayConnectOverlay);
-  // Defer mounting the heavy office renderers (Three.js / Phaser) until a
-  // gateway connection exists, so users can pick 2D vs. 3D on the connect
-  // screen before either pipeline loads.
   const Office2DRenderer =
     officeRenderMode === "lab" ? ResearchLab2D : PixelOffice2D;
-  const officeSceneReady = agentsLoaded || status === "connected";
 
   const showEmptyFleetBanner =
     status === "connected" && agentsLoaded && state.agents.length === 0;
@@ -4910,30 +4851,17 @@ export function OfficeScreen({
       data-chat-open={chatOpen && !debugEnabled}
       data-panel-open={sidebarOpen}
     >
-      {showGatewayLoadingOverlay || showGatewayConnectOverlay ? (
-        <ResearchRuntimeNotice
-          status={status}
-          error={gatewayError}
-          expanded={showGatewayConnectOverlay}
-          onConnect={() => void connect()}
-        />
-      ) : null}
+      <ResearchRuntimeNotice
+        status={status}
+        onConnect={() => void connect()}
+      />
       <section
         className="workspace-stage relative h-full min-h-0 min-w-0 overflow-hidden"
         aria-label="연구실 공간"
         inert={sidebarOpen}
         aria-hidden={sidebarOpen}
       >
-        {!officeSceneReady ? (
-          <div
-            className="workspace-empty flex h-full w-full items-center justify-center"
-            aria-hidden
-          >
-            <p className="workspace-stage-loading-label">
-              REVELARE SECURITY LABS
-            </p>
-          </div>
-        ) : officeRenderMode !== "3d" ? (
+        {officeRenderMode !== "3d" ? (
           <Office2DRenderer
             selectedAgentId={selectedChatAgentId}
             agents={

@@ -906,6 +906,14 @@
   );
   color: var(--workspace-text);
 }
+.research-workspace .workspace-task-surface.lab-theme {
+  --foreground: var(--workspace-text);
+  --card-foreground: var(--workspace-text);
+  --popover-foreground: var(--workspace-text);
+  --secondary-foreground: var(--workspace-text);
+  --accent-foreground: var(--workspace-text);
+  --chat-select-fg: var(--workspace-text);
+}
 .workspace-task-surface {
   display: flex;
   overflow: hidden;
@@ -2271,6 +2279,9 @@
   padding: 12px 14px;
   background: var(--workspace-accent);
   border-radius: 8px;
+}
+.research-response {
+  color: var(--workspace-text);
 }
 .research-response :is(p, ul, ol, pre, table) {
   margin-bottom: 12px;

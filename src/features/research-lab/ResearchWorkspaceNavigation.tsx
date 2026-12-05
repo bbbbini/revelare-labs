@@ -1,6 +1,6 @@
 "use client";
 
-import { type ReactNode, useEffect, useRef, useState } from "react";
+import { type ReactNode, useEffect, useRef, useState, useSyncExternalStore } from "react";
 import {
   ClipboardList,
   FileCheck2,
@@ -69,6 +69,18 @@ const OPERATION_SECTIONS: ResearchWorkspaceSection[] = ["infrastructure", "perfo
 const MORE_SECTIONS: ResearchWorkspaceSection[] = ["researchers", "infrastructure", "performance", "settings"];
 const DEFAULT_PROJECT_LABEL = "CVEH · gvisor";
 const MOBILE_MORE_ID = "workspace-mobile-more";
+const MOBILE_QUERY = "(max-width: 760px)";
+
+const subscribeToMobileQuery = (onChange: () => void) => {
+  if (typeof window.matchMedia !== "function") return () => {};
+  const media = window.matchMedia(MOBILE_QUERY);
+  media.addEventListener("change", onChange);
+  return () => media.removeEventListener("change", onChange);
+};
+const readMobileQuery = () =>
+  typeof window.matchMedia === "function" && window.matchMedia(MOBILE_QUERY).matches;
+const useIsMobileViewport = () =>
+  useSyncExternalStore(subscribeToMobileQuery, readMobileQuery, () => false);
 
 const CONNECTION_SHORT_LABEL = {
   connected: "운영 중",
@@ -102,6 +114,7 @@ const automationTitle = (automation: ResearchAutomationState) =>
 
 export function ResearchWorkspaceNavigation(props: Props) {
   const current = SECTION_META[props.section];
+  const isMobile = useIsMobileViewport();
   const headingRef = useRef<HTMLHeadingElement>(null);
   const sectionButtonRefs = useRef<
     Partial<Record<ResearchWorkspaceSection, HTMLButtonElement>>
@@ -112,6 +125,7 @@ export function ResearchWorkspaceNavigation(props: Props) {
   const lastSectionRef = useRef(props.section);
   const restoreSectionFocusRef = useRef(false);
   const [moreOpen, setMoreOpen] = useState(false);
+  const mobileMoreOpen = isMobile && moreOpen;
 
   useEffect(() => {
     applyLabTheme(readLabTheme());
@@ -262,65 +276,71 @@ export function ResearchWorkspaceNavigation(props: Props) {
         className="workspace-navigation research-navigation"
         aria-label="연구실 메뉴"
       >
-        <div className="workspace-nav-group" role="group" aria-label="Research">
-          <span className="workspace-nav-group-label" aria-hidden>
-            Research
-          </span>
-          <button
-            type="button"
-            aria-current={!props.open ? "page" : undefined}
-            onClick={home}
-          >
-            <FlaskConical size={19} />
-            <span>연구실</span>
-          </button>
-          {RESEARCH_SECTIONS.map(navButton)}
-        </div>
-        <div className="workspace-nav-spacer" />
-        <div className="workspace-nav-group" role="group" aria-label="Operations">
-          <span className="workspace-nav-group-label" aria-hidden>
-            Operations
-          </span>
-          {OPERATION_SECTIONS.map(navButton)}
-        </div>
-        <div className="workspace-mobile-tabs">
-          <button
-            type="button"
-            aria-current={!props.open ? "page" : undefined}
-            onClick={home}
-          >
-            <FlaskConical size={20} />
-            <span>연구실</span>
-          </button>
-          <button
-            type="button"
-            aria-current={props.open && props.section === "work" ? "page" : undefined}
-            onClick={() => select("work")}
-          >
-            <ClipboardList size={20} />
-            <span>작업</span>
-          </button>
-          <button
-            type="button"
-            aria-current={props.open && props.section === "results" ? "page" : undefined}
-            onClick={() => select("results")}
-          >
-            <FileCheck2 size={20} />
-            <span>결과</span>
-          </button>
-          <button
-            type="button"
-            ref={moreTabRef}
-            aria-expanded={moreOpen}
-            aria-controls={moreOpen ? MOBILE_MORE_ID : undefined}
-            data-active={moreActive}
-            onClick={() => setMoreOpen((value) => !value)}
-          >
-            <MoreHorizontal size={20} />
-            <span>더보기</span>
-          </button>
-        </div>
-        {moreOpen ? (
+        {isMobile ? (
+          <div className="workspace-mobile-tabs">
+            <button
+              type="button"
+              aria-current={!props.open ? "page" : undefined}
+              onClick={home}
+            >
+              <FlaskConical size={20} />
+              <span>연구실</span>
+            </button>
+            <button
+              type="button"
+              aria-current={props.open && props.section === "work" ? "page" : undefined}
+              onClick={() => select("work")}
+            >
+              <ClipboardList size={20} />
+              <span>작업</span>
+            </button>
+            <button
+              type="button"
+              aria-current={props.open && props.section === "results" ? "page" : undefined}
+              onClick={() => select("results")}
+            >
+              <FileCheck2 size={20} />
+              <span>결과</span>
+            </button>
+            <button
+              type="button"
+              ref={moreTabRef}
+              aria-expanded={mobileMoreOpen}
+              aria-controls={mobileMoreOpen ? MOBILE_MORE_ID : undefined}
+              aria-current={moreActive ? "page" : undefined}
+              data-active={moreActive}
+              onClick={() => setMoreOpen((value) => !value)}
+            >
+              <MoreHorizontal size={20} />
+              <span>더보기</span>
+            </button>
+          </div>
+        ) : (
+          <>
+            <div className="workspace-nav-group" role="group" aria-label="Research">
+              <span className="workspace-nav-group-label" aria-hidden>
+                Research
+              </span>
+              <button
+                type="button"
+                aria-current={!props.open ? "page" : undefined}
+                onClick={home}
+              >
+                <FlaskConical size={19} />
+                <span>연구실</span>
+              </button>
+              {RESEARCH_SECTIONS.map(navButton)}
+            </div>
+            <div className="workspace-nav-spacer" />
+            <div className="workspace-nav-group" role="group" aria-label="Operations">
+              <span className="workspace-nav-group-label" aria-hidden>
+                Operations
+              </span>
+              {OPERATION_SECTIONS.map(navButton)}
+            </div>
+          </>
+        )}
+        {mobileMoreOpen ? (
           <div
             id={MOBILE_MORE_ID}
             className="workspace-mobile-sheet"

@@ -1,19 +1,17 @@
 import type { OfficeAgent } from "@/features/retro-office/core/types";
 import type { ResearchQueueSnapshot } from "./ResearchWorkspaceNavigation";
-import {
-  RESEARCH_QUEUE_POLICY,
-  type ResearchAutomationState,
-  type ResearchWork,
-} from "./work";
+import type { ResearchAutomationState, ResearchWork } from "./work";
 
-export const PREVIEW_AGENT_ID = "preview-researcher-1";
+// Verified state only. These values are display seeds for the UI preview; nothing here calls
+// the runtime, a provider, or automation. Totals are recorded for reference: task 18, artifact 11.
+export const PREVIEW_AGENT_ID = "finn";
 const PREVIEW_TIMESTAMP = Date.UTC(2026, 11, 4, 9, 0);
 
 export const PREVIEW_AGENTS: OfficeAgent[] = [
   {
     id: PREVIEW_AGENT_ID,
-    name: "통합 연구원",
-    subtitle: "미리보기 데이터",
+    name: "Finn",
+    subtitle: "취약점·실습 연구원",
     status: "idle",
     color: "#79a66f",
     item: "notebook",
@@ -24,7 +22,7 @@ export const PREVIEW_AUTOMATION: ResearchAutomationState = {
   enabled: false,
   status: "paused",
   intervalMinutes: 60,
-  maxRunsPerDay: 4,
+  maxRunsPerDay: 24,
   runCountToday: 0,
   nextRunAt: null,
   lastCompletedAt: null,
@@ -36,53 +34,58 @@ export const PREVIEW_AUTOMATION: ResearchAutomationState = {
 export const PREVIEW_QUEUE: ResearchQueueSnapshot = {
   running: 0,
   waiting: 0,
-  maxWaiting: RESEARCH_QUEUE_POLICY.maxWaiting,
-  concurrency: RESEARCH_QUEUE_POLICY.concurrency,
+  maxWaiting: 4,
+  concurrency: 1,
 };
 
-const PREVIEW_TASK_TITLES = [
-  "G2-T1 입력 검증 항목 정리",
-  "G2-T2 권한 경계 점검",
-  "G2-T3 세션 만료 정책 검토",
-  "G2-T4 교차검토와 사람 승인",
-  "G2-T5 외부 API 응답 형식 분석",
-  "G2-T6 오류 메시지 노출 검토",
-  "G2-T7 설정 기본값 검토",
-  "G2-T8 격리 실행 경계 문서화",
-  "G2-T9 재현 절차 정리",
-  "G2-T10 의존성 목록 점검",
-  "G2-T11 로그 마스킹 규칙 검토",
-  "G2-T12 우회 후보 재확인 (0건, 안전 확정 아님)",
-  "G2-T13 테스트 케이스 설계",
-  "G2-T14 권한 상승 가능성 조사",
-  "G2-T15 결과 근거 연결",
-  "G2-T16 보고서 초안 구성",
-  "G2-T17 재검토 일정 정리",
-  "G2-T18 마무리 체크리스트",
-];
+const PREVIEW_WORK_SEEDS = [
+  {
+    title: "G2-T1 directfs/Gofer/LISAFS 검토",
+    result: "검토 범위 내 directfs, Gofer, LISAFS 경로를 정적 분석으로 확인했습니다.",
+    summary: null,
+    status: "completed",
+    nextAction: null,
+  },
+  {
+    title: "G2-T2 root/mount namespace/HostFSAccess 검토",
+    result: "검토 범위 내 root, mount namespace, HostFSAccess 설정을 확인했습니다.",
+    summary: null,
+    status: "completed",
+    nextAction: null,
+  },
+  {
+    title: "G2-T3 설정에서 HostFS 추적",
+    result:
+      "설정, Gofer 인자, OCI mount/pivot_root/chroot, HostFS 경로를 추적했습니다. 검토 범위 내 우회 후보는 0건입니다.",
+    summary: "우회 후보 0건은 안전 확정이나 컨테이너 탈출 불가능을 뜻하지 않습니다.",
+    status: "completed",
+    nextAction: null,
+  },
+  {
+    title: "G2-T4 독립 모델 교차검토",
+    result: "",
+    summary: null,
+    status: "unanswered",
+    nextAction: "독립 모델 교차검토와 사람 승인이 필요합니다.",
+  },
+] as const;
 
-// Eleven tasks have answers; G2-T4 waits for cross-review and human approval.
-const COMPLETED_TASK_NUMBERS = new Set([1, 2, 3, 5, 6, 7, 8, 9, 10, 11, 12]);
-
-const toPreviewWork = (title: string, index: number): ResearchWork => {
+const toPreviewWork = (seed: (typeof PREVIEW_WORK_SEEDS)[number], index: number): ResearchWork => {
   const number = index + 1;
-  const completed = COMPLETED_TASK_NUMBERS.has(number);
   return {
     id: `preview-work-${number}`,
     agentId: PREVIEW_AGENT_ID,
-    agentName: "통합 연구원",
-    title,
-    request: `${title} 항목을 검토해 주세요. (미리보기 데이터)`,
-    result: completed
-      ? `미리보기 결과 ${number}: 근거를 확인한 뒤 다음 단계로 이어갈 수 있는 상태입니다.`
-      : "",
-    summary: completed ? "미리보기 요약입니다. 실제 연구 결과가 아닙니다." : null,
-    nextAction: number === 4 ? "교차검토·사람 승인 필요" : null,
+    agentName: "Finn",
+    title: seed.title,
+    request: `${seed.title} (미리보기 데이터)`,
+    result: seed.result,
+    summary: seed.summary,
+    nextAction: seed.nextAction,
     timestampMs: PREVIEW_TIMESTAMP - number * 3_600_000,
-    status: completed ? "completed" : "unanswered",
+    status: seed.status,
     source: "manual",
     durable: true,
   };
 };
 
-export const PREVIEW_WORK: ResearchWork[] = PREVIEW_TASK_TITLES.map(toPreviewWork);
+export const PREVIEW_WORK: ResearchWork[] = PREVIEW_WORK_SEEDS.map(toPreviewWork);

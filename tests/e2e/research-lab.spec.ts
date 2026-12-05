@@ -523,53 +523,23 @@ test("first visit explains research work and exposes focused Security Labs recov
     route.fulfill({ status: 503, json: { error: "런타임 오프라인" } }),
   );
   await page.goto("/office?renderer=lab");
-  const onboarding = page.getByRole("dialog", {
-    name: /REVELARE Security Labs/,
-  });
-  await expect(onboarding).toBeVisible();
   await expect(
-    onboarding.getByRole("progressbar", { name: "시작 안내 진행률" }),
-  ).toHaveAttribute("aria-valuenow", "1");
+    page.getByRole("dialog", { name: /REVELARE Security Labs/ }),
+  ).toHaveCount(0);
+  await expect(page.locator(".research-workspace")).toBeVisible();
   await expect(
-    onboarding.getByText("작업과 결과 확인", { exact: true }),
-  ).toBeVisible();
-  await expect(onboarding.locator('[aria-current="step"]')).toHaveCount(1);
-  await expect(
-    onboarding.getByRole("button", { name: "나중에 계속" }),
-  ).toBeFocused();
-  for (let index = 0; index < 10; index += 1) {
-    await page.keyboard.press("Tab");
-    expect(
-      await onboarding.evaluate((dialog) =>
-        dialog.contains(document.activeElement),
-      ),
-    ).toBe(true);
-  }
-  await page.keyboard.press("Shift+Tab");
-  expect(
-    await onboarding.evaluate((dialog) =>
-      dialog.contains(document.activeElement),
-    ),
-  ).toBe(true);
-  const onboardingA11y = await new AxeBuilder({ page })
-    .include(".research-workspace")
-    .analyze();
-  expect(onboardingA11y.violations).toEqual([]);
-  await page.setViewportSize({ width: 844, height: 390 });
-  await expect(onboarding).toBeVisible();
-  await expectWorkspaceWithoutHorizontalClipping(page);
-  const onboardingBounds = await onboarding.boundingBox();
-  expect(onboardingBounds).not.toBeNull();
-  expect(onboardingBounds!.height).toBeLessThanOrEqual(390);
-  await page.setViewportSize({ width: 1280, height: 720 });
-  await onboarding.getByRole("button", { name: "나중에 계속" }).click();
-  await expect(
-    page.getByRole("heading", { name: "Security Labs 시작하기" }),
+    page
+      .getByRole("status")
+      .filter({ hasText: /연결 준비 중|일시적으로 작업 실행 불가/ }),
   ).toBeVisible();
   await expect(page.getByText(/npm run/)).toHaveCount(0);
-  await expect(page.getByRole("combobox")).toHaveCount(0);
-  await expect(page.getByRole("textbox")).toHaveCount(0);
   await expect(page.getByText("Hermes Gateway")).toHaveCount(0);
+  const firstVisitA11y = await new AxeBuilder({ page })
+    .include(".research-workspace")
+    .analyze();
+  expect(firstVisitA11y.violations).toEqual([]);
+  await page.setViewportSize({ width: 844, height: 390 });
+  await expectWorkspaceWithoutHorizontalClipping(page);
   await page.setViewportSize({ width: 390, height: 844 });
   await expect(
     page.getByRole("button", { name: "다시 확인", exact: true }),

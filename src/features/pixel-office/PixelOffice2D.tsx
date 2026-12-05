@@ -244,8 +244,8 @@ export function PixelOffice2D(props: PixelOffice2DProps) {
             gatewayStatus === "connected"
               ? "border-emerald-400/25 bg-emerald-500/10 text-emerald-100"
               : gatewayStatus === "connecting"
-                ? "border-amber-400/25 bg-amber-500/10 text-amber-100"
-                : "border-rose-400/25 bg-rose-500/10 text-rose-100"
+                ? "border-amber-400/40 bg-background/95 text-amber-100"
+                : "border-rose-400/40 bg-background/95 text-rose-100"
           }`}
           title={`런타임: ${activeAdapterType} (${GATEWAY_STATUS_LABELS[gatewayStatus] ?? gatewayStatus})`}
         >
@@ -274,7 +274,7 @@ export function PixelOffice2D(props: PixelOffice2DProps) {
 
       {/* Controls hint — bottom center (event console and chat own the corners). */}
       <div className="absolute bottom-3 left-1/2 z-10 -translate-x-1/2 pointer-events-none select-none">
-        <div className="rounded-full bg-black/50 px-3 py-1 text-[10px] font-mono text-white/55 backdrop-blur-sm">
+        <div className="rounded-full bg-black/75 px-3 py-1 text-[10px] font-mono text-white/90 backdrop-blur-sm">
           드래그로 이동 · 스크롤로 확대/축소 · 에이전트를 클릭해 대화
         </div>
       </div>

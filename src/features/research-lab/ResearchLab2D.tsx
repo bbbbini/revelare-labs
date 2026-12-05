@@ -1,14 +1,14 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
-import type { PixelOffice2DProps } from "@/features/pixel-office/PixelOffice2D";
+import { PixelOffice2D, type PixelOffice2DProps } from "@/features/pixel-office/PixelOffice2D";
 import { assignResearchLabSlots, isResearchLabMessage, type ResearchLabAgent } from "./bridge";
 
 type Props = PixelOffice2DProps & { selectedAgentId?: string | null };
 const STATUS = { working: "작업 중", idle: "대기", error: "오류" } as const;
 
 export function ResearchLab2D(props: Props) {
-  const { agents, selectedAgentId, gatewayStatus, onAgentChatSelect, onRenderModeChange } = props;
+  const { agents, selectedAgentId, gatewayStatus, onAgentChatSelect } = props;
   const frame = useRef<HTMLIFrameElement>(null);
   const slots = useRef<ResearchLabAgent[]>([]);
   const [available, setAvailable] = useState<boolean | null>(null);
@@ -43,17 +43,28 @@ export function ResearchLab2D(props: Props) {
     }, window.location.origin);
   }, [agents, epoch, gatewayStatus, selectedAgentId]);
 
+  // Until the lab frame is confirmed available, the existing pixel office stays on screen
+  // so the stage is never blank. The lab frame itself is never redrawn here.
   return (
     <div className="lab-scene relative flex h-full min-h-0 flex-col" data-testid="research-lab">
       <h1 className="sr-only">연구실</h1>
       <div className="relative min-h-0 flex-1">
-        {available === true ? <iframe key={retry} ref={frame} src="/research-lab/index.html" title="2.5D 연구실" className="h-full w-full border-0" /> : (
-          <div role="status" className="flex h-full flex-col items-center justify-center gap-3 p-6 text-center text-sm">
-            <p>{available === null ? "연구실을 준비하는 중…" : "연구실 화면을 불러올 수 없습니다."}</p>
-            {available === false ? <div className="flex gap-3"><button type="button" onClick={() => { setAvailable(null); setRetry(value => value + 1); }}>다시 시도</button><button type="button" onClick={() => onRenderModeChange("2d")}>픽셀 오피스 열기</button></div> : null}
-          </div>
+        {available === true ? (
+          <iframe key={retry} ref={frame} src="/research-lab/index.html" title="2.5D 연구실" className="h-full w-full border-0" />
+        ) : (
+          <>
+            {available === false ? (
+              <div role="status" className="absolute inset-x-3 top-3 z-10 flex flex-wrap items-center justify-between gap-3 rounded-md border border-border bg-background px-3 py-2 text-sm text-foreground">
+                <p>연구실 장면을 불러오지 못해 픽셀 오피스를 표시합니다.</p>
+                <div className="flex gap-2">
+                  <button type="button" className="ui-btn-secondary" onClick={() => { setAvailable(null); setRetry(value => value + 1); }}>다시 시도</button>
+                  <button type="button" className="ui-btn-secondary" onClick={() => props.onRenderModeChange("2d")}>픽셀 오피스 열기</button>
+                </div>
+              </div>
+            ) : null}
+            <PixelOffice2D {...props} />
+          </>
         )}
-        {available && agents.length === 0 ? <p className="pointer-events-none absolute inset-x-0 bottom-3 text-center text-sm">연결된 연구원이 없습니다. 연결 설정을 확인하거나 연구원을 추가해 주세요.</p> : null}
       </div>
       <nav aria-label="연구원 대화" className="lab-scene-roster">
         <span className="lab-roster-label">연구원</span>
@@ -61,7 +72,6 @@ export function ResearchLab2D(props: Props) {
         {props.onAddAgent ? <button type="button" onClick={props.onAddAgent} className="lab-roster-add">+ 연구원 추가</button> : null}
       </nav>
       {agents.length > 7 ? <p className="bg-background px-3 pb-2 text-xs">장면에는 최대 7명을 표시합니다. 모든 연구원은 위 목록에서 대화할 수 있습니다.</p> : null}
-
     </div>
   );
 }
