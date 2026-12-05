@@ -4,25 +4,26 @@ import { useEffect, useRef, useState } from "react";
 import { PixelOffice2D, type PixelOffice2DProps } from "@/features/pixel-office/PixelOffice2D";
 import { assignResearchLabSlots, isResearchLabMessage, type ResearchLabAgent } from "./bridge";
 
-type Props = PixelOffice2DProps & { selectedAgentId?: string | null };
+type Props = PixelOffice2DProps & { selectedAgentId?: string | null; previewFallback?: boolean };
 const STATUS = { working: "작업 중", idle: "대기", error: "오류" } as const;
 
-export function ResearchLab2D(props: Props) {
+export function ResearchLab2D({ previewFallback = false, ...props }: Props) {
   const { agents, selectedAgentId, gatewayStatus, onAgentChatSelect } = props;
   const frame = useRef<HTMLIFrameElement>(null);
   const slots = useRef<ResearchLabAgent[]>([]);
-  const [available, setAvailable] = useState<boolean | null>(null);
+  const [available, setAvailable] = useState<boolean | null>(previewFallback ? false : null);
   const [retry, setRetry] = useState(0);
   const [epoch, setEpoch] = useState(0);
 
   useEffect(() => {
+    if (previewFallback) return;
     const controller = new AbortController();
     fetch("/api/office/research-lab", { signal: controller.signal, cache: "no-store" })
       .then(async response => response.ok ? response.json() : { available: false })
       .then(result => { if (!controller.signal.aborted) setAvailable(result.available === true); })
       .catch(() => { if (!controller.signal.aborted) setAvailable(false); });
     return () => controller.abort();
-  }, [retry]);
+  }, [previewFallback, retry]);
 
   useEffect(() => {
     const listener = (event: MessageEvent) => {
@@ -55,11 +56,13 @@ export function ResearchLab2D(props: Props) {
           <>
             {available === false ? (
               <div role="status" className="absolute inset-x-3 top-3 z-10 flex flex-wrap items-center justify-between gap-3 rounded-md border border-border bg-background px-3 py-2 text-sm text-foreground">
-                <p>연구실 장면을 불러오지 못해 픽셀 오피스를 표시합니다.</p>
-                <div className="flex gap-2">
-                  <button type="button" className="ui-btn-secondary" onClick={() => { setAvailable(null); setRetry(value => value + 1); }}>다시 시도</button>
-                  <button type="button" className="ui-btn-secondary" onClick={() => props.onRenderModeChange("2d")}>픽셀 오피스 열기</button>
-                </div>
+                <p>{previewFallback ? "V0 미리보기 대체 화면 · 실제 제품 기본은 2.5D" : "연구실 장면을 불러오지 못해 픽셀 오피스를 표시합니다."}</p>
+                {previewFallback ? null : (
+                  <div className="flex gap-2">
+                    <button type="button" className="ui-btn-secondary" onClick={() => { setAvailable(null); setRetry(value => value + 1); }}>다시 시도</button>
+                    <button type="button" className="ui-btn-secondary" onClick={() => props.onRenderModeChange("2d")}>픽셀 오피스 열기</button>
+                  </div>
+                )}
               </div>
             ) : null}
             <PixelOffice2D {...props} />

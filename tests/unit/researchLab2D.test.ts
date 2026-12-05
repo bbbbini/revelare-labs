@@ -3,6 +3,7 @@ import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-libra
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { ResearchLab2D } from "@/features/research-lab/ResearchLab2D";
 vi.mock("@/features/office/components/panels/SettingsPanel", () => ({ SettingsPanel: () => null }));
+vi.mock("@/features/pixel-office/PixelOffice2D", () => ({ PixelOffice2D: () => null }));
 const makeProps = () => ({
   agents: [{ id: "researcher-1", name: "실제 연구원", status: "idle" as const, color: "#637958", item: "books" }],
   officeTitle: "연구실", officeTitleLoaded: true, renderMode: "lab" as const,
@@ -41,6 +42,14 @@ describe("research laboratory host", () => {
     available(false); const props = makeProps(); render(React.createElement(ResearchLab2D, props));
     fireEvent.click(await screen.findByRole("button", { name: "픽셀 오피스 열기" }));
     expect(props.onRenderModeChange).toHaveBeenCalledWith("2d");
+    expect(screen.queryByTitle("2.5D 연구실")).toBeNull();
+  });
+  it("labels the V0 preview fallback and never calls the asset check", async () => {
+    const fetchSpy = vi.fn(async () => new Response(JSON.stringify({ available: true })));
+    vi.stubGlobal("fetch", fetchSpy);
+    render(React.createElement(ResearchLab2D, { ...makeProps(), previewFallback: true }));
+    expect(await screen.findByText("V0 미리보기 대체 화면 · 실제 제품 기본은 2.5D")).toBeTruthy();
+    expect(fetchSpy).not.toHaveBeenCalled();
     expect(screen.queryByTitle("2.5D 연구실")).toBeNull();
   });
 });

@@ -102,6 +102,7 @@ export function ResearchLabPreviewScreen() {
         <ResearchLab2D
           agents={PREVIEW_AGENTS}
           selectedAgentId={selectedAgentId}
+          previewFallback
           renderMode="lab"
           onRenderModeChange={noop}
           officeTitle={TITLE}

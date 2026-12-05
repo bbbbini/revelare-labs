@@ -3,7 +3,7 @@ import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { readResearchLabAsset, researchLabAssetsAvailable } from "@/lib/office/researchLabAssets";
+import { RESEARCH_LAB_ASSETS, readResearchLabAsset, researchLabAssetsAvailable } from "@/lib/office/researchLabAssets";
 let directory: string | null = null;
 afterEach(async () => { vi.unstubAllEnvs(); if (directory) await fs.rm(directory, { recursive: true, force: true }); directory = null; });
 describe("private laboratory display assets", () => {
@@ -23,5 +23,18 @@ describe("private laboratory display assets", () => {
     vi.stubEnv("RESEARCH_LAB_ASSET_DIR", "");
     expect(await researchLabAssetsAvailable()).toBe(false);
     expect(await readResearchLabAsset("walk")).toBeNull();
+  });
+  it("enables the 2.5D lab only when every display file is present", async () => {
+    directory = await fs.mkdtemp(path.join(os.tmpdir(), "research-lab-"));
+    const labDirectory = path.join(directory, "lab");
+    await fs.mkdir(labDirectory);
+    vi.stubEnv("RESEARCH_LAB_ASSET_DIR", labDirectory);
+    expect(await researchLabAssetsAvailable()).toBe(false);
+    for (const file of Object.values(RESEARCH_LAB_ASSETS)) {
+      const target = path.resolve(labDirectory, file);
+      await fs.mkdir(path.dirname(target), { recursive: true });
+      await fs.writeFile(target, "");
+    }
+    expect(await researchLabAssetsAvailable()).toBe(true);
   });
 });
